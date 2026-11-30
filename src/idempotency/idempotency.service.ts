@@ -24,13 +24,35 @@ type ExecuteOptions = {
 };
 
 function stableStringify(value: unknown): string {
+  if (value === null) {
+    return 'null';
+  }
+
+  if (value instanceof Date) {
+    return JSON.stringify(value.toISOString());
+  }
+
+  if (typeof value === 'bigint') {
+    return JSON.stringify(`${value.toString()}n`);
+  }
+
   if (Array.isArray(value)) {
     return `[${value.map(stableStringify).join(',')}]`;
   }
 
-  if (value !== null && typeof value === 'object') {
-    const object = value as Record<string, unknown>;
-    const keys = Object.keys(object).sort();
+  if (typeof value === 'object') {
+    const object = value as {
+      toJSON?: () => unknown;
+      [key: string]: unknown;
+    };
+
+    if (typeof object.toJSON === 'function') {
+      return stableStringify(object.toJSON());
+    }
+
+    const keys = Object.keys(object)
+      .filter((key) => object[key] !== undefined)
+      .sort();
 
     return `{${keys
       .map(

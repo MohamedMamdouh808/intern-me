@@ -47,6 +47,27 @@ describe('IdempotencyService', () => {
     txMock.idempotencyRecord.update.mockResolvedValue({});
   });
 
+  let hashKeyCounter = 0;
+
+  async function hashOf(payload: unknown): Promise<string> {
+    prismaMock.idempotencyRecord.findUnique.mockResolvedValue(null);
+    txMock.idempotencyRecord.create.mockClear();
+
+    await service.execute(
+      {
+        actorId: 'user-1',
+        operation: 'hash-test',
+        key: `hash-${hashKeyCounter++}`,
+        payload,
+      },
+      vi.fn().mockResolvedValue({ status: 204 }),
+    );
+
+    const createCall = txMock.idempotencyRecord.create.mock.calls[0];
+
+    return createCall[0].data.requestHash as string;
+  }
+
   it('executes a new request and stores its result', async () => {
     prismaMock.idempotencyRecord.findUnique.mockResolvedValue(null);
 
@@ -404,6 +425,49 @@ describe('IdempotencyService', () => {
     expect(prismaMock.$transaction).toHaveBeenCalledWith(
       expect.any(Function),
       { maxWait: 5000, timeout: 2500 },
+    );
+  });
+
+  it('hashes Date values by their ISO string', async () => {
+    const date = new Date('2026-01-02T03:04:05.000Z');
+
+    expect(await hashOf({ at: date })).toBe(
+      await hashOf({ at: date.toISOString() }),
+    );
+  });
+
+  it('produces different hashes for different Dates', async () => {
+    const first = await hashOf({
+      at: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    const second = await hashOf({
+      at: new Date('2026-01-02T00:00:00.000Z'),
+    });
+
+    expect(first).not.toBe(second);
+  });
+
+  it('hashes bigint values without throwing', async () => {
+    expect(await hashOf({ amount: 123n })).toBe(
+      await hashOf({ amount: '123n' }),
+    );
+  });
+
+  it('skips undefined object properties', async () => {
+    expect(await hashOf({ a: undefined })).toBe(await hashOf({}));
+  });
+
+  it('uses toJSON for objects that define it', async () => {
+    const value = { toJSON: () => 'serialized' };
+
+    expect(await hashOf({ value })).toBe(
+      await hashOf({ value: 'serialized' }),
+    );
+  });
+
+  it('does not depend on object key order', async () => {
+    expect(await hashOf({ a: 1, b: 2 })).toBe(
+      await hashOf({ b: 2, a: 1 }),
     );
   });
 });
