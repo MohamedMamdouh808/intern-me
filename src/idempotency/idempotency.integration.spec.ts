@@ -1,5 +1,6 @@
 import 'dotenv/config';
 
+import { ConflictException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
   afterAll,
@@ -167,6 +168,65 @@ describe.skipIf(!testDatabaseUrl)(
 
       expect(businessEffects).toBe(0);
       expect(idempotencyRecords).toBe(0);
+    });
+
+    it('rejects a reused key with a different payload', async () => {
+      const actorId = `test-${randomUUID()}`;
+      testActors.push(actorId);
+
+      const options = {
+        actorId,
+        operation: 'create-test-command',
+        key: 'conflict-key-123',
+        payload: {
+          productId: 'product-3',
+          quantity: 1,
+        },
+      };
+
+      const businessOperation = async (tx: Parameters<
+        Parameters<typeof service.execute>[1]
+      >[0]) => {
+        await tx.idempotencyRecord.create({
+          data: {
+            actorId,
+            operation: 'test-business-effect',
+            key: 'effect-conflict-123',
+            requestHash: 'test-effect-hash',
+          },
+        });
+
+        return {
+          status: 201,
+          body: {
+            message: 'Business effect created',
+          },
+        };
+      };
+
+      await service.execute(options, businessOperation);
+
+      await expect(
+        service.execute(
+          {
+            ...options,
+            payload: {
+              productId: 'product-3',
+              quantity: 2,
+            },
+          },
+          businessOperation,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      const businessEffects = await prisma.idempotencyRecord.count({
+        where: {
+          actorId,
+          operation: 'test-business-effect',
+        },
+      });
+
+      expect(businessEffects).toBe(1);
     });
   },
 );
