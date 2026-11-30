@@ -1,4 +1,3 @@
-
 import 'dotenv/config';
 
 import { randomUUID } from 'node:crypto';
@@ -14,143 +13,160 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { IdempotencyService } from './idempotency.service.js';
 
-describe('IdempotencyService - PostgreSQL integration', () => {
-  const prisma = new PrismaService();
-  const service = new IdempotencyService(prisma);
+const testDatabaseUrl = process.env.DATABASE_URL_TEST;
 
-  const testActors: string[] = [];
+if (
+  testDatabaseUrl &&
+  process.env.DATABASE_URL &&
+  testDatabaseUrl === process.env.DATABASE_URL
+) {
+  throw new Error(
+    'Refusing to run integration tests against the application database',
+  );
+}
 
-  beforeAll(async () => {
-    await prisma.$connect();
-  });
+describe.skipIf(!testDatabaseUrl)(
+  'IdempotencyService - PostgreSQL integration',
+  () => {
+    let prisma: PrismaService;
+    let service: IdempotencyService;
 
-  afterEach(async () => {
-    if (testActors.length > 0) {
-      await prisma.idempotencyRecord.deleteMany({
-        where: {
-          actorId: {
-            in: [...testActors],
-          },
-        },
-      });
+    const testActors: string[] = [];
 
-      testActors.length = 0;
-    }
-  });
-
-  afterAll(async () => {
-    await prisma.$disconnect();
-  });
-
-  it('creates only one business effect for concurrent identical requests', async () => {
-    const actorId = `test-${randomUUID()}`;
-    testActors.push(actorId);
-
-    const options = {
-      actorId,
-      operation: 'create-test-command',
-      key: 'concurrent-key-123',
-      payload: {
-        productId: 'product-1',
-        quantity: 2,
-      },
-    };
-
-    const businessOperation = async (tx: Parameters<
-      Parameters<typeof service.execute>[1]
-    >[0]) => {
-      // Simulated business write using the same transaction.
-      await tx.idempotencyRecord.create({
-        data: {
-          actorId,
-          operation: 'test-business-effect',
-          key: 'effect-123',
-          requestHash: 'test-effect-hash',
-        },
-      });
-
-      return {
-        status: 201,
-        body: {
-          message: 'Business effect created',
-        },
-      };
-    };
-
-    const [firstResult, secondResult] = await Promise.all([
-      service.execute(options, businessOperation),
-      service.execute(options, businessOperation),
-    ]);
-
-    expect(firstResult).toEqual(secondResult);
-
-    const businessEffects = await prisma.idempotencyRecord.count({
-      where: {
-        actorId,
-        operation: 'test-business-effect',
-      },
+    beforeAll(async () => {
+      prisma = PrismaService.forConnectionString(testDatabaseUrl!);
+      service = new IdempotencyService(prisma);
+      await prisma.$connect();
     });
 
-    const idempotencyRecords = await prisma.idempotencyRecord.count({
-      where: {
+    afterEach(async () => {
+      if (testActors.length > 0) {
+        await prisma.idempotencyRecord.deleteMany({
+          where: {
+            actorId: {
+              in: [...testActors],
+            },
+          },
+        });
+
+        testActors.length = 0;
+      }
+    });
+
+    afterAll(async () => {
+      await prisma.$disconnect();
+    });
+
+    it('creates only one business effect for concurrent identical requests', async () => {
+      const actorId = `test-${randomUUID()}`;
+      testActors.push(actorId);
+
+      const options = {
         actorId,
         operation: 'create-test-command',
         key: 'concurrent-key-123',
-      },
-    });
+        payload: {
+          productId: 'product-1',
+          quantity: 2,
+        },
+      };
 
-    expect(businessEffects).toBe(1);
-    expect(idempotencyRecords).toBe(1);
-  });
+      const businessOperation = async (tx: Parameters<
+        Parameters<typeof service.execute>[1]
+      >[0]) => {
+        // Simulated business write using the same transaction.
+        await tx.idempotencyRecord.create({
+          data: {
+            actorId,
+            operation: 'test-business-effect',
+            key: 'effect-123',
+            requestHash: 'test-effect-hash',
+          },
+        });
 
-  it('rolls back the idempotency record when the business operation fails', async () => {
-    const actorId = `test-${randomUUID()}`;
-    testActors.push(actorId);
+        return {
+          status: 201,
+          body: {
+            message: 'Business effect created',
+          },
+        };
+      };
 
-    const options = {
-      actorId,
-      operation: 'create-test-command',
-      key: 'rollback-key-123',
-      payload: {
-        productId: 'product-2',
-      },
-    };
+      const [firstResult, secondResult] = await Promise.all([
+        service.execute(options, businessOperation),
+        service.execute(options, businessOperation),
+      ]);
 
-    const businessOperation = async (tx: Parameters<
-      Parameters<typeof service.execute>[1]
-    >[0]) => {
-      await tx.idempotencyRecord.create({
-        data: {
+      expect(firstResult).toEqual(secondResult);
+
+      const businessEffects = await prisma.idempotencyRecord.count({
+        where: {
           actorId,
           operation: 'test-business-effect',
-          key: 'effect-rollback-123',
-          requestHash: 'test-effect-hash',
         },
       });
 
-      throw new Error('Simulated business failure');
-    };
+      const idempotencyRecords = await prisma.idempotencyRecord.count({
+        where: {
+          actorId,
+          operation: 'create-test-command',
+          key: 'concurrent-key-123',
+        },
+      });
 
-    await expect(
-      service.execute(options, businessOperation),
-    ).rejects.toThrow('Simulated business failure');
-
-    const businessEffects = await prisma.idempotencyRecord.count({
-      where: {
-        actorId,
-        operation: 'test-business-effect',
-      },
+      expect(businessEffects).toBe(1);
+      expect(idempotencyRecords).toBe(1);
     });
 
-    const idempotencyRecords = await prisma.idempotencyRecord.count({
-      where: {
+    it('rolls back the idempotency record when the business operation fails', async () => {
+      const actorId = `test-${randomUUID()}`;
+      testActors.push(actorId);
+
+      const options = {
         actorId,
         operation: 'create-test-command',
         key: 'rollback-key-123',
-      },
-    });
+        payload: {
+          productId: 'product-2',
+        },
+      };
 
-    expect(businessEffects).toBe(0);
-    expect(idempotencyRecords).toBe(0);
-  });
-});
+      const businessOperation = async (tx: Parameters<
+        Parameters<typeof service.execute>[1]
+      >[0]) => {
+        await tx.idempotencyRecord.create({
+          data: {
+            actorId,
+            operation: 'test-business-effect',
+            key: 'effect-rollback-123',
+            requestHash: 'test-effect-hash',
+          },
+        });
+
+        throw new Error('Simulated business failure');
+      };
+
+      await expect(
+        service.execute(options, businessOperation),
+      ).rejects.toThrow('Simulated business failure');
+
+      const businessEffects = await prisma.idempotencyRecord.count({
+        where: {
+          actorId,
+          operation: 'test-business-effect',
+        },
+      });
+
+      const idempotencyRecords = await prisma.idempotencyRecord.count({
+        where: {
+          actorId,
+          operation: 'create-test-command',
+          key: 'rollback-key-123',
+        },
+      });
+
+      expect(businessEffects).toBe(0);
+      expect(idempotencyRecords).toBe(0);
+    });
+  },
+);
