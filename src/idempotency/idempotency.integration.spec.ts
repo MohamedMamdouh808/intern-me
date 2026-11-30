@@ -2,14 +2,7 @@ import 'dotenv/config';
 
 import { ConflictException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-} from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { PrismaService } from '../prisma/prisma.service.js';
 import { IdempotencyService } from './idempotency.service.js';
@@ -72,9 +65,9 @@ describe.skipIf(!testDatabaseUrl)(
         },
       };
 
-      const businessOperation = async (tx: Parameters<
-        Parameters<typeof service.execute>[1]
-      >[0]) => {
+      const businessOperation = async (
+        tx: Parameters<Parameters<typeof service.execute>[1]>[0],
+      ) => {
         // Simulated business write using the same transaction.
         await tx.idempotencyRecord.create({
           data: {
@@ -132,9 +125,9 @@ describe.skipIf(!testDatabaseUrl)(
         },
       };
 
-      const businessOperation = async (tx: Parameters<
-        Parameters<typeof service.execute>[1]
-      >[0]) => {
+      const businessOperation = async (
+        tx: Parameters<Parameters<typeof service.execute>[1]>[0],
+      ) => {
         await tx.idempotencyRecord.create({
           data: {
             actorId,
@@ -147,9 +140,9 @@ describe.skipIf(!testDatabaseUrl)(
         throw new Error('Simulated business failure');
       };
 
-      await expect(
-        service.execute(options, businessOperation),
-      ).rejects.toThrow('Simulated business failure');
+      await expect(service.execute(options, businessOperation)).rejects.toThrow(
+        'Simulated business failure',
+      );
 
       const businessEffects = await prisma.idempotencyRecord.count({
         where: {
@@ -184,9 +177,9 @@ describe.skipIf(!testDatabaseUrl)(
         },
       };
 
-      const businessOperation = async (tx: Parameters<
-        Parameters<typeof service.execute>[1]
-      >[0]) => {
+      const businessOperation = async (
+        tx: Parameters<Parameters<typeof service.execute>[1]>[0],
+      ) => {
         await tx.idempotencyRecord.create({
           data: {
             actorId,

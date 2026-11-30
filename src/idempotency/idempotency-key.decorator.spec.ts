@@ -35,9 +35,7 @@ describe('IdempotencyKey decorator', () => {
       .get('/test-idempotency')
       .expect(400);
 
-    expect(response.body.message).toBe(
-      'Idempotency-Key header is required',
-    );
+    expect(response.body.message).toBe('Idempotency-Key header is required');
   });
 
   it('passes the trimmed header value', async () => {

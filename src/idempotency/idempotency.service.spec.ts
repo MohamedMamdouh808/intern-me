@@ -1,4 +1,3 @@
-
 import {
   BadRequestException,
   ConflictException,
@@ -31,12 +30,10 @@ describe('IdempotencyService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    service = new IdempotencyService(
-      prismaMock as unknown as PrismaService,
-    );
+    service = new IdempotencyService(prismaMock as unknown as PrismaService);
 
-    prismaMock.$transaction.mockImplementation(
-      async (callback) => callback(txMock),
+    prismaMock.$transaction.mockImplementation(async (callback) =>
+      callback(txMock),
     );
 
     txMock.idempotencyRecord.findUnique.mockResolvedValue(null);
@@ -110,12 +107,10 @@ describe('IdempotencyService', () => {
       .mockResolvedValueOnce(null)
       .mockImplementationOnce(async () => storedRecord);
 
-    txMock.idempotencyRecord.create.mockImplementationOnce(
-      async ({ data }) => {
-        storedRecord.requestHash = data.requestHash;
-        return { id: 'record-1' };
-      },
-    );
+    txMock.idempotencyRecord.create.mockImplementationOnce(async ({ data }) => {
+      storedRecord.requestHash = data.requestHash;
+      return { id: 'record-1' };
+    });
 
     const businessOperation = vi.fn().mockResolvedValue({
       status: 201,
@@ -129,15 +124,9 @@ describe('IdempotencyService', () => {
       payload: { productId: 'product-1' },
     };
 
-    const firstResult = await service.execute(
-      options,
-      businessOperation,
-    );
+    const firstResult = await service.execute(options, businessOperation);
 
-    const secondResult = await service.execute(
-      options,
-      businessOperation,
-    );
+    const secondResult = await service.execute(options, businessOperation);
 
     expect(firstResult).toEqual(secondResult);
 
@@ -196,36 +185,32 @@ describe('IdempotencyService', () => {
 
     // Simulate the first transaction succeeding and the second
     // transaction receiving a unique-constraint conflict.
-    txMock.idempotencyRecord.create.mockImplementation(
-      async ({ data }) => {
-        createCallCount++;
+    txMock.idempotencyRecord.create.mockImplementation(async ({ data }) => {
+      createCallCount++;
 
-        if (createCallCount === 1) {
-          storedRecord.requestHash = data.requestHash;
-          return { id: 'record-1' };
-        }
+      if (createCallCount === 1) {
+        storedRecord.requestHash = data.requestHash;
+        return { id: 'record-1' };
+      }
 
-        await firstTransactionCompleted;
+      await firstTransactionCompleted;
 
-        throw { code: 'P2002' };
-      },
-    );
+      throw { code: 'P2002' };
+    });
 
     // Resolve the waiting second request only after the first
     // transaction has completed.
-    prismaMock.$transaction.mockImplementation(
-      async (callback) => {
-        const result = await callback(txMock);
+    prismaMock.$transaction.mockImplementation(async (callback) => {
+      const result = await callback(txMock);
 
-        transactionCount++;
+      transactionCount++;
 
-        if (transactionCount === 1) {
-          resolveFirstTransaction();
-        }
+      if (transactionCount === 1) {
+        resolveFirstTransaction();
+      }
 
-        return result;
-      },
-    );
+      return result;
+    });
 
     const businessOperation = vi.fn().mockResolvedValue({
       status: 201,
@@ -296,12 +281,10 @@ describe('IdempotencyService', () => {
       .mockResolvedValueOnce(null)
       .mockImplementationOnce(async () => storedRecord);
 
-    txMock.idempotencyRecord.create.mockImplementationOnce(
-      async ({ data }) => {
-        storedRecord.requestHash = data.requestHash;
-        return { id: 'record-1' };
-      },
-    );
+    txMock.idempotencyRecord.create.mockImplementationOnce(async ({ data }) => {
+      storedRecord.requestHash = data.requestHash;
+      return { id: 'record-1' };
+    });
 
     const businessOperation = vi.fn().mockResolvedValue({
       status: 204,
@@ -423,10 +406,10 @@ describe('IdempotencyService', () => {
       businessOperation,
     );
 
-    expect(prismaMock.$transaction).toHaveBeenCalledWith(
-      expect.any(Function),
-      { maxWait: 5000, timeout: 2500 },
-    );
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      maxWait: 5000,
+      timeout: 2500,
+    });
   });
 
   it('hashes Date values by their ISO string', async () => {
@@ -461,15 +444,11 @@ describe('IdempotencyService', () => {
   it('uses toJSON for objects that define it', async () => {
     const value = { toJSON: () => 'serialized' };
 
-    expect(await hashOf({ value })).toBe(
-      await hashOf({ value: 'serialized' }),
-    );
+    expect(await hashOf({ value })).toBe(await hashOf({ value: 'serialized' }));
   });
 
   it('does not depend on object key order', async () => {
-    expect(await hashOf({ a: 1, b: 2 })).toBe(
-      await hashOf({ b: 2, a: 1 }),
-    );
+    expect(await hashOf({ a: 1, b: 2 })).toBe(await hashOf({ b: 2, a: 1 }));
   });
 
   it('trims actorId, operation, and key', async () => {

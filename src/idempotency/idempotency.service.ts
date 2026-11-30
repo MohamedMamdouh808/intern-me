@@ -54,10 +54,7 @@ function stableStringify(value: unknown): string {
       .sort();
 
     return `{${keys
-      .map(
-        (key) =>
-          `${JSON.stringify(key)}:${stableStringify(object[key])}`,
-      )
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(object[key])}`)
       .join(',')}}`;
   }
 
@@ -65,9 +62,7 @@ function stableStringify(value: unknown): string {
 }
 
 function hashPayload(payload: unknown): string {
-  return createHash('sha256')
-    .update(stableStringify(payload))
-    .digest('hex');
+  return createHash('sha256').update(stableStringify(payload)).digest('hex');
 }
 
 function isUniqueConstraintError(error: unknown): boolean {
@@ -197,10 +192,9 @@ export class IdempotencyService {
 
       // Another request using the same actor, operation, and key
       // may have completed first.
-      const completed =
-        await this.prisma.idempotencyRecord.findUnique({
-          where: uniqueWhere,
-        });
+      const completed = await this.prisma.idempotencyRecord.findUnique({
+        where: uniqueWhere,
+      });
 
       if (!completed) {
         throw error;
