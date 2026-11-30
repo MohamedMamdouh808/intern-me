@@ -1,6 +1,11 @@
 
-import { ConflictException } from '@nestjs/common';
+import {
+  ConflictException,
+  InternalServerErrorException,
+} from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { IdempotencyService } from './idempotency.service.js';
 
@@ -252,5 +257,76 @@ describe('IdempotencyService', () => {
     expect(prismaMock.idempotencyRecord.findUnique).toHaveBeenCalledTimes(1);
 
     expect(businessOperation).toHaveBeenCalledTimes(1);
+  });
+
+  it('replays a 204 response without a body as undefined', async () => {
+    const storedRecord = {
+      id: 'record-1',
+      requestHash: '',
+      responseStatus: 204,
+      responseBody: null as Prisma.JsonValue | null,
+    };
+
+    prismaMock.idempotencyRecord.findUnique
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(async () => storedRecord);
+
+    txMock.idempotencyRecord.create.mockImplementationOnce(
+      async ({ data }) => {
+        storedRecord.requestHash = data.requestHash;
+        return { id: 'record-1' };
+      },
+    );
+
+    const businessOperation = vi.fn().mockResolvedValue({
+      status: 204,
+    });
+
+    const options = {
+      actorId: 'user-1',
+      operation: 'delete-order',
+      key: 'request-204',
+      payload: { orderId: 'order-1' },
+    };
+
+    const firstResult = await service.execute(options, businessOperation);
+
+    expect(firstResult).toEqual({ status: 204, body: undefined });
+
+    const secondResult = await service.execute(options, businessOperation);
+
+    expect(secondResult).toEqual({ status: 204, body: undefined });
+    expect(businessOperation).toHaveBeenCalledTimes(1);
+    expect(txMock.idempotencyRecord.update).toHaveBeenCalledWith({
+      where: { id: 'record-1' },
+      data: {
+        responseStatus: 204,
+        responseBody: Prisma.JsonNull,
+      },
+    });
+  });
+
+  it('rejects a stored record whose response status is null', async () => {
+    const requestHash = createHash('sha256')
+      .update(JSON.stringify({ productId: 'product-1' }))
+      .digest('hex');
+
+    prismaMock.idempotencyRecord.findUnique.mockResolvedValue({
+      requestHash,
+      responseStatus: null,
+      responseBody: { message: 'Incomplete' },
+    });
+
+    await expect(
+      service.execute(
+        {
+          actorId: 'user-1',
+          operation: 'create-order',
+          key: 'incomplete-key',
+          payload: { productId: 'product-1' },
+        },
+        vi.fn(),
+      ),
+    ).rejects.toBeInstanceOf(InternalServerErrorException);
   });
 });

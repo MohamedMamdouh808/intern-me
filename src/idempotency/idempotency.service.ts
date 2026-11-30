@@ -9,9 +9,9 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
-type IdempotencyResult = {
+export type IdempotencyResult = {
   status: number;
-  body: Prisma.InputJsonValue;
+  body?: Prisma.InputJsonValue | null;
 };
 
 type ExecuteOptions = {
@@ -127,7 +127,10 @@ export class IdempotencyService {
           where: { id: record.id },
           data: {
             responseStatus: result.status,
-            responseBody: result.body,
+            responseBody:
+              result.body === undefined || result.body === null
+                ? Prisma.JsonNull
+                : result.body,
           },
         });
 
@@ -170,11 +173,9 @@ export class IdempotencyService {
       );
     }
 
-    // A completed record must contain both the response status and body.
-    if (
-      record.responseStatus === null ||
-      record.responseBody === null
-    ) {
+    // A completed record only requires a stored status; an empty body is
+    // valid (for example a 204 response).
+    if (record.responseStatus === null) {
       throw new InternalServerErrorException(
         'Stored idempotency result is incomplete',
       );
@@ -182,7 +183,10 @@ export class IdempotencyService {
 
     return {
       status: record.responseStatus,
-      body: record.responseBody as Prisma.InputJsonValue,
+      body:
+        record.responseBody === null
+          ? undefined
+          : (record.responseBody as Prisma.InputJsonValue),
     };
   }
 }
