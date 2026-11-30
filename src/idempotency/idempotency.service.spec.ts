@@ -1,5 +1,6 @@
 
 import {
+  BadRequestException,
   ConflictException,
   InternalServerErrorException,
 } from '@nestjs/common';
@@ -469,5 +470,98 @@ describe('IdempotencyService', () => {
     expect(await hashOf({ a: 1, b: 2 })).toBe(
       await hashOf({ b: 2, a: 1 }),
     );
+  });
+
+  it('trims actorId, operation, and key', async () => {
+    prismaMock.idempotencyRecord.findUnique.mockResolvedValue(null);
+
+    await service.execute(
+      {
+        actorId: '  user-1  ',
+        operation: '  create-order  ',
+        key: '  request-123  ',
+        payload: { productId: 'product-1' },
+      },
+      vi.fn().mockResolvedValue({ status: 201, body: { ok: true } }),
+    );
+
+    expect(prismaMock.idempotencyRecord.findUnique).toHaveBeenCalledWith({
+      where: {
+        actorId_operation_key: {
+          actorId: 'user-1',
+          operation: 'create-order',
+          key: 'request-123',
+        },
+      },
+    });
+    expect(txMock.idempotencyRecord.create).toHaveBeenCalledWith({
+      data: {
+        actorId: 'user-1',
+        operation: 'create-order',
+        key: 'request-123',
+        requestHash: expect.any(String),
+      },
+    });
+  });
+
+  it.each([
+    ['actorId', { actorId: '   ' }],
+    ['operation', { operation: '   ' }],
+    ['key', { key: '   ' }],
+  ])('rejects an empty %s', async (_field, override) => {
+    await expect(
+      service.execute(
+        {
+          actorId: 'user-1',
+          operation: 'create-order',
+          key: 'request-123',
+          payload: {},
+          ...override,
+        },
+        vi.fn(),
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects a key longer than 255 characters', async () => {
+    await expect(
+      service.execute(
+        {
+          actorId: 'user-1',
+          operation: 'create-order',
+          key: 'a'.repeat(256),
+          payload: {},
+        },
+        vi.fn(),
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects a key with characters outside the allowed set', async () => {
+    await expect(
+      service.execute(
+        {
+          actorId: 'user-1',
+          operation: 'create-order',
+          key: 'request 123',
+          payload: {},
+        },
+        vi.fn(),
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects an operation longer than 100 characters', async () => {
+    await expect(
+      service.execute(
+        {
+          actorId: 'user-1',
+          operation: 'a'.repeat(101),
+          key: 'request-123',
+          payload: {},
+        },
+        vi.fn(),
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

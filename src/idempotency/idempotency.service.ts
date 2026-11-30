@@ -1,4 +1,3 @@
-
 import {
   BadRequestException,
   ConflictException,
@@ -101,12 +100,32 @@ export class IdempotencyService {
       tx: Prisma.TransactionClient,
     ) => Promise<IdempotencyResult>,
   ): Promise<IdempotencyResult> {
-    const { actorId, operation, payload, tx } = options;
+    const { payload, tx } = options;
+    const actorId = options.actorId.trim();
+    const operation = options.operation.trim();
     const key = options.key.trim();
 
     if (!actorId || !operation || !key) {
       throw new BadRequestException(
         'Actor, operation, and idempotency key are required',
+      );
+    }
+
+    if (operation.length > 100) {
+      throw new BadRequestException(
+        'Operation must be 100 characters or fewer',
+      );
+    }
+
+    if (key.length > 255) {
+      throw new BadRequestException(
+        'Idempotency key must be 255 characters or fewer',
+      );
+    }
+
+    if (!/^[A-Za-z0-9._:-]+$/.test(key)) {
+      throw new BadRequestException(
+        'Idempotency key contains invalid characters',
       );
     }
 
