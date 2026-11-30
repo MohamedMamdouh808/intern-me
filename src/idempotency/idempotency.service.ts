@@ -20,6 +20,7 @@ type ExecuteOptions = {
   key: string;
   payload: unknown;
   tx?: Prisma.TransactionClient;
+  timeoutMs?: number;
 };
 
 function stableStringify(value: unknown): string {
@@ -68,6 +69,9 @@ export class IdempotencyService {
    * `tx`. Any service called from it must accept and use `tx` instead of
    * `this.prisma`, otherwise its write will not share the idempotency
    * transaction.
+   *
+   * A request blocked behind a concurrent same-key request waits on the
+   * unique index lock (bounded by `maxWait` and the transaction `timeout`).
    */
   async execute(
     options: ExecuteOptions,
@@ -127,16 +131,21 @@ export class IdempotencyService {
     let idempotencyCreateConflict = false;
 
     try {
-      return await this.prisma.$transaction((transaction) =>
-        this.run(
-          transaction,
-          recordData,
-          requestHash,
-          businessOperation,
-          () => {
-            idempotencyCreateConflict = true;
-          },
-        ),
+      return await this.prisma.$transaction(
+        (transaction) =>
+          this.run(
+            transaction,
+            recordData,
+            requestHash,
+            businessOperation,
+            () => {
+              idempotencyCreateConflict = true;
+            },
+          ),
+        {
+          maxWait: 5000,
+          timeout: options.timeoutMs ?? 10000,
+        },
       );
     } catch (error) {
       // Do not mistake a business-operation uniqueness error

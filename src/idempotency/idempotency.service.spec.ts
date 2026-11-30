@@ -381,4 +381,29 @@ describe('IdempotencyService', () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
     expect(txMock.idempotencyRecord.findUnique).toHaveBeenCalledTimes(1);
   });
+
+  it('passes explicit transaction timeout options', async () => {
+    prismaMock.idempotencyRecord.findUnique.mockResolvedValue(null);
+
+    const businessOperation = vi.fn().mockResolvedValue({
+      status: 201,
+      body: { message: 'Order created' },
+    });
+
+    await service.execute(
+      {
+        actorId: 'user-1',
+        operation: 'create-order',
+        key: 'request-timeout',
+        payload: { productId: 'product-1' },
+        timeoutMs: 2500,
+      },
+      businessOperation,
+    );
+
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      { maxWait: 5000, timeout: 2500 },
+    );
+  });
 });
