@@ -13,7 +13,7 @@ export type IdempotencyResult = {
   body?: Prisma.InputJsonValue | null;
 };
 
-type ExecuteOptions = {
+export type ExecuteOptions = {
   actorId: string;
   operation: string;
   key: string;
