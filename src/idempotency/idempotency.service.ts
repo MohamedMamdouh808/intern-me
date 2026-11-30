@@ -19,6 +19,7 @@ type ExecuteOptions = {
   operation: string;
   key: string;
   payload: unknown;
+  tx?: Prisma.TransactionClient;
 };
 
 function stableStringify(value: unknown): string {
@@ -60,13 +61,21 @@ function isUniqueConstraintError(error: unknown): boolean {
 export class IdempotencyService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Runs a write command at most once for a given actor/operation/key.
+   *
+   * ALL writes performed inside `businessOperation` must use the provided
+   * `tx`. Any service called from it must accept and use `tx` instead of
+   * `this.prisma`, otherwise its write will not share the idempotency
+   * transaction.
+   */
   async execute(
     options: ExecuteOptions,
     businessOperation: (
       tx: Prisma.TransactionClient,
     ) => Promise<IdempotencyResult>,
   ): Promise<IdempotencyResult> {
-    const { actorId, operation, payload } = options;
+    const { actorId, operation, payload, tx } = options;
     const key = options.key.trim();
 
     if (!actorId || !operation || !key) {
@@ -85,6 +94,25 @@ export class IdempotencyService {
       },
     };
 
+    const recordData = {
+      actorId,
+      operation,
+      key,
+    };
+
+    if (tx) {
+      // The caller owns the transaction; every statement must use it.
+      const existing = await tx.idempotencyRecord.findUnique({
+        where: uniqueWhere,
+      });
+
+      if (existing) {
+        return this.replayOrReject(existing, requestHash);
+      }
+
+      return this.run(tx, recordData, requestHash, businessOperation);
+    }
+
     // First, check whether this request was already completed.
     const existing = await this.prisma.idempotencyRecord.findUnique({
       where: uniqueWhere,
@@ -99,43 +127,17 @@ export class IdempotencyService {
     let idempotencyCreateConflict = false;
 
     try {
-      return await this.prisma.$transaction(async (tx) => {
-        let record;
-
-        try {
-          record = await tx.idempotencyRecord.create({
-            data: {
-              actorId,
-              operation,
-              key,
-              requestHash,
-            },
-          });
-        } catch (error) {
-          if (isUniqueConstraintError(error)) {
+      return await this.prisma.$transaction((transaction) =>
+        this.run(
+          transaction,
+          recordData,
+          requestHash,
+          businessOperation,
+          () => {
             idempotencyCreateConflict = true;
-          }
-
-          throw error;
-        }
-
-        // All database writes inside this operation must use tx.
-        const result = await businessOperation(tx);
-
-        // Store the response in the same transaction as the business write.
-        await tx.idempotencyRecord.update({
-          where: { id: record.id },
-          data: {
-            responseStatus: result.status,
-            responseBody:
-              result.body === undefined || result.body === null
-                ? Prisma.JsonNull
-                : result.body,
           },
-        });
-
-        return result;
-      });
+        ),
+      );
     } catch (error) {
       // Do not mistake a business-operation uniqueness error
       // for an idempotency conflict.
@@ -156,6 +158,60 @@ export class IdempotencyService {
 
       return this.replayOrReject(completed, requestHash);
     }
+  }
+
+  private async run(
+    tx: Prisma.TransactionClient,
+    recordData: {
+      actorId: string;
+      operation: string;
+      key: string;
+    },
+    requestHash: string,
+    businessOperation: (
+      tx: Prisma.TransactionClient,
+    ) => Promise<IdempotencyResult>,
+    onUniqueConflict?: () => void,
+  ): Promise<IdempotencyResult> {
+    let record;
+
+    try {
+      record = await tx.idempotencyRecord.create({
+        data: {
+          ...recordData,
+          requestHash,
+        },
+      });
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) {
+        throw error;
+      }
+
+      if (onUniqueConflict) {
+        onUniqueConflict();
+        throw error;
+      }
+
+      // A caller-provided transaction is aborted by PostgreSQL after an
+      // error, so it cannot be re-queried for a completed record.
+      throw new ConflictException('Idempotency key is already in use');
+    }
+
+    const result = await businessOperation(tx);
+
+    // Store the response in the same transaction as the business write.
+    await tx.idempotencyRecord.update({
+      where: { id: record.id },
+      data: {
+        responseStatus: result.status,
+        responseBody:
+          result.body === undefined || result.body === null
+            ? Prisma.JsonNull
+            : result.body,
+      },
+    });
+
+    return result;
   }
 
   private replayOrReject(

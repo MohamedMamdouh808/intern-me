@@ -21,6 +21,7 @@ describe('IdempotencyService', () => {
 
   const txMock = {
     idempotencyRecord: {
+      findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
     },
@@ -36,6 +37,8 @@ describe('IdempotencyService', () => {
     prismaMock.$transaction.mockImplementation(
       async (callback) => callback(txMock),
     );
+
+    txMock.idempotencyRecord.findUnique.mockResolvedValue(null);
 
     txMock.idempotencyRecord.create.mockResolvedValue({
       id: 'record-1',
@@ -328,5 +331,54 @@ describe('IdempotencyService', () => {
         vi.fn(),
       ),
     ).rejects.toBeInstanceOf(InternalServerErrorException);
+  });
+
+  it('uses a caller-provided transaction without opening a new one', async () => {
+    const businessOperation = vi.fn().mockResolvedValue({
+      status: 201,
+      body: { message: 'Order created' },
+    });
+
+    const result = await service.execute(
+      {
+        actorId: 'user-1',
+        operation: 'create-order',
+        key: 'request-tx',
+        payload: { productId: 'product-1' },
+        tx: txMock as unknown as Prisma.TransactionClient,
+      },
+      businessOperation,
+    );
+
+    expect(result).toEqual({
+      status: 201,
+      body: { message: 'Order created' },
+    });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(businessOperation).toHaveBeenCalledWith(txMock);
+    expect(txMock.idempotencyRecord.create).toHaveBeenCalledTimes(1);
+    expect(txMock.idempotencyRecord.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('throws a conflict when the key is already in use inside a caller-provided transaction', async () => {
+    txMock.idempotencyRecord.create.mockRejectedValueOnce({
+      code: 'P2002',
+    });
+
+    await expect(
+      service.execute(
+        {
+          actorId: 'user-1',
+          operation: 'create-order',
+          key: 'request-tx-conflict',
+          payload: { productId: 'product-1' },
+          tx: txMock as unknown as Prisma.TransactionClient,
+        },
+        vi.fn(),
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(txMock.idempotencyRecord.findUnique).toHaveBeenCalledTimes(1);
   });
 });
