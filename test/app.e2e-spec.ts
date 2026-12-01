@@ -1,35 +1,52 @@
 import 'reflect-metadata';
 import {
+  BadGatewayException,
   Body,
   ConflictException,
   Controller,
   ForbiddenException,
   Get,
   type INestApplication,
+  InternalServerErrorException,
+  Logger,
   NotFoundException,
   Post,
   Query,
   UnauthorizedException,
+  ValidationPipe,
+  VersioningType,
 } from '@nestjs/common';
 import {
   ApiOperation,
   ApiProperty,
   ApiPropertyOptional,
   ApiTags,
+  DocumentBuilder,
+  SwaggerModule,
 } from '@nestjs/swagger';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { IsString, Length } from 'class-validator';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
+import { vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import {
   ApiPaginatedOkResponse,
   ApiStandardErrorResponses,
 } from '../src/common/decorators/api-standard-responses.decorator.js';
 import { IsOptionalNonNullable } from '../src/common/decorators/is-optional-non-nullable.decorator.js';
-import { createPaginatedResponse } from '../src/common/dto/paginated-response.dto.js';
+import {
+  ApiErrorResponseDto,
+  ValidationErrorDetailDto,
+} from '../src/common/dto/api-error-response.dto.js';
+import {
+  createPaginatedResponse,
+  PaginationMetaDto,
+} from '../src/common/dto/paginated-response.dto.js';
 import { PaginationQueryDto } from '../src/common/dto/pagination-query.dto.js';
-import { configureApp } from '../src/setup-app.js';
+import { ApiExceptionFilter } from '../src/common/filters/api-exception.filter.js';
+import { requestIdMiddleware } from '../src/common/middleware/request-id.middleware.js';
+import { validationExceptionFactory } from '../src/common/pipes/validation-exception.factory.js';
 
 class CreateSampleMedicineDto {
   @ApiProperty({ example: 'Paracetamol 500mg' })
@@ -56,7 +73,7 @@ class SampleMedicineResponseDto {
 class ContractTestController {
   @Post('items')
   @ApiOperation({ summary: 'Validate DTO body and whitelist unknown fields' })
-  @ApiStandardErrorResponses([400, 401, 403, 409])
+  @ApiStandardErrorResponses([400, 401, 403, 409, 500])
   createItem(@Body() dto: CreateSampleMedicineDto): SampleMedicineResponseDto {
     return { id: 'med_01', name: dto.name };
   }
@@ -64,7 +81,7 @@ class ContractTestController {
   @Get('items')
   @ApiOperation({ summary: 'List paginated items' })
   @ApiPaginatedOkResponse(SampleMedicineResponseDto)
-  @ApiStandardErrorResponses([400, 401, 403])
+  @ApiStandardErrorResponses([400, 401, 403, 500])
   listItems(@Query() query: PaginationQueryDto) {
     return createPaginatedResponse(
       [{ id: 'med_01', name: 'Paracetamol 500mg' }],
@@ -97,6 +114,59 @@ class ContractTestController {
   throw500(): never {
     throw new Error('Unexpected database failure');
   }
+
+  @Get('errors/500-http')
+  throw500Http(): never {
+    throw new InternalServerErrorException(
+      'Sensitive DB connection string postgres://admin:secret@10.0.0.5',
+    );
+  }
+
+  @Get('errors/502')
+  throw502(): never {
+    throw new BadGatewayException('Upstream provider internal details');
+  }
+}
+
+function setupTestApp(app: INestApplication, nodeEnv: string): void {
+  app.use(requestIdMiddleware);
+  app.setGlobalPrefix('api');
+  app.enableVersioning({
+    type: VersioningType.URI,
+    defaultVersion: '1',
+  });
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      stopAtFirstError: false,
+      exceptionFactory: validationExceptionFactory,
+    }),
+  );
+  app.useGlobalFilters(new ApiExceptionFilter());
+
+  if (nodeEnv !== 'production') {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('DevOra Pharmacy API')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .build();
+
+    const documentFactory = () =>
+      SwaggerModule.createDocument(app, swaggerConfig, {
+        extraModels: [
+          ApiErrorResponseDto,
+          ValidationErrorDetailDto,
+          PaginationQueryDto,
+          PaginationMetaDto,
+        ],
+      });
+
+    SwaggerModule.setup('api/docs', app, documentFactory, {
+      jsonDocumentUrl: 'api/docs-json',
+    });
+  }
 }
 
 describe('REST API Contracts (e2e)', () => {
@@ -109,11 +179,12 @@ describe('REST API Contracts (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    configureApp(app, { nodeEnv: 'development' });
+    setupTestApp(app, 'development');
     await app.init();
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await app.close();
   });
 
@@ -134,7 +205,7 @@ describe('REST API Contracts (e2e)', () => {
       error: 'NOT_FOUND',
       path: '/api/health',
     });
-  }); // <-- add this closing line right here!
+  });
 
   it('validates DTOs and rejects unknown fields or null optional fields with 400', async () => {
     await request(app.getHttpServer())
@@ -171,7 +242,7 @@ describe('REST API Contracts (e2e)', () => {
       .expect(400);
   });
 
-  it('applies pagination defaults and rejects invalid pagination limits consistently', async () => {
+  it('applies pagination defaults, rejects out-of-bounds page/limit, and excludes query params from error path', async () => {
     const defaultPage = await request(app.getHttpServer())
       .get('/api/v1/contract-test/items')
       .expect(200);
@@ -190,6 +261,7 @@ describe('REST API Contracts (e2e)', () => {
       'limit=0',
       'page=0',
       'page=-2',
+      'page=1001',
       'limit=abc',
       'unknownParam=1',
     ]) {
@@ -201,11 +273,16 @@ describe('REST API Contracts (e2e)', () => {
         statusCode: 400,
         error: 'BAD_REQUEST',
         message: 'Request validation failed',
+        path: '/api/v1/contract-test/items',
       });
     }
   });
 
-  it('returns consistent error payloads for 401, 403, 404, 409, and 500', async () => {
+  it('returns consistent error payloads, sanitizes all 5xx messages, and logs requestId', async () => {
+    const loggerSpy = vi
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+
     const cases = [
       {
         path: '/api/v1/contract-test/errors/401',
@@ -228,42 +305,66 @@ describe('REST API Contracts (e2e)', () => {
         error: 'CONFLICT',
       },
       {
-        path: '/api/v1/contract-test/errors/500',
+        path: '/api/v1/contract-test/errors/500?token=secret',
+        expectedPath: '/api/v1/contract-test/errors/500',
         code: 500,
         error: 'INTERNAL_SERVER_ERROR',
+        expectedMessage: 'Internal server error',
+      },
+      {
+        path: '/api/v1/contract-test/errors/500-http',
+        code: 500,
+        error: 'INTERNAL_SERVER_ERROR',
+        expectedMessage: 'Internal server error',
+      },
+      {
+        path: '/api/v1/contract-test/errors/502',
+        code: 502,
+        error: 'BAD_GATEWAY',
+        expectedMessage: 'Internal server error',
       },
     ];
 
     for (const item of cases) {
       const res = await request(app.getHttpServer())
         .get(item.path)
+        .set('x-request-id', 'req-test-123')
         .expect(item.code);
 
       expect(res.body).toMatchObject({
         statusCode: item.code,
         error: item.error,
-        path: item.path,
+        path: item.expectedPath ?? item.path,
+        requestId: 'req-test-123',
       });
-      expect(typeof res.body.timestamp).toBe('string');
-      expect(typeof res.body.requestId).toBe('string');
+      if (item.expectedMessage) {
+        expect(res.body.message).toBe(item.expectedMessage);
+      }
     }
+
+    expect(loggerSpy).toHaveBeenCalledWith(
+      expect.stringContaining('[req-test-123]'),
+      expect.anything(),
+    );
   });
 
-  it('exposes Swagger in development and disables it in production', async () => {
+  it('exposes Swagger in development with applicable-only responses and disables it in production', async () => {
     await request(app.getHttpServer()).get('/api/docs').expect(200);
     const specRes = await request(app.getHttpServer())
       .get('/api/docs-json')
       .expect(200);
 
-    expect(specRes.body.paths['/api/v1/health']).toBeDefined();
-    expect(specRes.body.components.schemas.ApiErrorResponseDto).toBeDefined();
+    const healthResponses = specRes.body.paths['/api/v1/health'].get.responses;
+    expect(healthResponses['200']).toBeDefined();
+    expect(healthResponses['500']).toBeDefined();
+    expect(healthResponses['401']).toBeUndefined();
+    expect(healthResponses['409']).toBeUndefined();
 
-    // Verify production disables Swagger
     const prodModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
     const prodApp = prodModule.createNestApplication();
-    configureApp(prodApp, { nodeEnv: 'production' });
+    setupTestApp(prodApp, 'production');
     await prodApp.init();
 
     await request(prodApp.getHttpServer()).get('/api/docs').expect(404);

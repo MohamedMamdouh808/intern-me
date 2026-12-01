@@ -4,6 +4,7 @@ import {
   ApiConflictResponse,
   ApiExtraModels,
   ApiForbiddenResponse,
+  ApiInternalServerErrorResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiUnauthorizedResponse,
@@ -12,7 +13,7 @@ import {
 import { ApiErrorResponseDto } from '../dto/api-error-response.dto.js';
 import { PaginationMetaDto } from '../dto/paginated-response.dto.js';
 
-export type StandardErrorStatus = 400 | 401 | 403 | 404 | 409;
+export type StandardErrorStatus = 400 | 401 | 403 | 404 | 409 | 500;
 
 export function ApiBadRequestErrorResponse(
   description = 'Invalid DTO payload, invalid pagination parameters, or unknown fields',
@@ -105,19 +106,39 @@ export function ApiConflictErrorResponse(
   });
 }
 
-export function ApiStandardErrorResponses(
-  statuses: StandardErrorStatus[] = [400, 401, 403, 404, 409],
+export function ApiInternalErrorResponse(
+  description = 'Unexpected internal server error',
 ) {
+  return ApiInternalServerErrorResponse({
+    description,
+    type: ApiErrorResponseDto,
+    example: {
+      statusCode: 500,
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'Internal server error',
+      path: '/api/v1/items',
+      timestamp: '2026-11-30T17:00:00.000Z',
+      requestId: '550e8400-e29b-41d4-a716-446655440000',
+    },
+  });
+}
+
+export function ApiStandardErrorResponses(statuses: StandardErrorStatus[]) {
   const decoratorsByStatus = {
     400: ApiBadRequestErrorResponse(),
     401: ApiUnauthorizedErrorResponse(),
     403: ApiForbiddenErrorResponse(),
     404: ApiNotFoundErrorResponse(),
     409: ApiConflictErrorResponse(),
+    500: ApiInternalErrorResponse(),
   };
 
+  const uniqueStatuses = Array.from(
+    new Set<StandardErrorStatus>([...statuses, 500]),
+  );
+
   return applyDecorators(
-    ...statuses.map((status) => decoratorsByStatus[status]),
+    ...uniqueStatuses.map((status) => decoratorsByStatus[status]),
   );
 }
 

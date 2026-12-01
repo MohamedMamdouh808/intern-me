@@ -15,7 +15,7 @@ export class AppController {
     description: 'Service is healthy',
     type: HealthResponseDto,
   })
-  @ApiStandardErrorResponses([400, 401, 403, 404, 409])
+  @ApiStandardErrorResponses([500])
   getHealth(): HealthResponseDto {
     return this.appService.getHealth();
   }

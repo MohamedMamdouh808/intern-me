@@ -4,13 +4,15 @@ import { IsInt, Max, Min } from 'class-validator';
 import { IsOptionalNonNullable } from '../decorators/is-optional-non-nullable.decorator.js';
 
 export const DEFAULT_PAGE = 1;
+export const MAX_PAGE = 1000;
 export const DEFAULT_LIMIT = 20;
 export const MAX_LIMIT = 100;
 
 export class PaginationQueryDto {
   @ApiPropertyOptional({
-    description: '1-based page number',
+    description: '1-based page number (1 to 1000)',
     minimum: 1,
+    maximum: MAX_PAGE,
     default: DEFAULT_PAGE,
     example: 1,
   })
@@ -18,6 +20,7 @@ export class PaginationQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(MAX_PAGE)
   page: number = DEFAULT_PAGE;
 
   @ApiPropertyOptional({

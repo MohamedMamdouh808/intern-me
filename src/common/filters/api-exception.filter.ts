@@ -23,14 +23,33 @@ export class ApiExceptionFilter implements ExceptionFilter {
     const res = ctx.getResponse<Response>();
 
     const timestamp = new Date().toISOString();
-    const path = req.originalUrl ?? req.url;
+    const path = (req.originalUrl ?? req.url).split('?')[0];
     const requestId = req.requestId ?? 'unknown';
 
     if (exception instanceof HttpException) {
       const statusCode = exception.getStatus();
-      const rawResponse = exception.getResponse();
       const errorCode = HttpStatus[statusCode] ?? 'HTTP_ERROR';
 
+      if (statusCode >= HttpStatus.INTERNAL_SERVER_ERROR) {
+        this.logger.error(
+          `[${requestId}] ${req.method} ${path} -> ${statusCode}: ${exception.message}`,
+          exception.stack,
+        );
+
+        const serverErrorPayload: ApiErrorResponseDto = {
+          statusCode,
+          error: errorCode,
+          message: 'Internal server error',
+          path,
+          timestamp,
+          requestId,
+        };
+
+        res.status(statusCode).json(serverErrorPayload);
+        return;
+      }
+
+      const rawResponse = exception.getResponse();
       let message = exception.message;
       let details: ValidationErrorDetailDto[] | undefined;
 
@@ -65,9 +84,11 @@ export class ApiExceptionFilter implements ExceptionFilter {
       return;
     }
 
+    const detail =
+      exception instanceof Error ? exception.message : String(exception);
     this.logger.error(
-      'Unhandled exception',
-      exception instanceof Error ? exception.stack : String(exception),
+      `[${requestId}] ${req.method} ${path} -> 500: ${detail}`,
+      exception instanceof Error ? exception.stack : undefined,
     );
 
     const fallback: ApiErrorResponseDto = {
