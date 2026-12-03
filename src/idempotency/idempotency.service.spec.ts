@@ -6,7 +6,7 @@ import {
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '../generated/prisma/client.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { PrismaService } from '../Database/prisma.service.js';
 import { IdempotencyService } from './idempotency.service.js';
 
 describe('IdempotencyService', () => {

@@ -44,14 +44,7 @@ authenticated user's id as `actorId`; never take it from the request body.
 
 An empty body replays as `{ status, body: undefined }`.
 
-## Prisma setup note for BE-02
-
-This module carries the minimal Prisma 7 setup (`PrismaService`,
-`@prisma/adapter-pg`, `prisma.config.ts`, one migration). BE-02 owns the final
-database configuration: pooling, environment validation, and deployment. Do
-not add Docker Compose or pool tuning here.
-`PrismaService.forConnectionString()` exists only for integration tests
-against `DATABASE_URL_TEST`; application code uses the injected instance.
+Uses the shared PrismaService from src/Database (BE-02). Tests run against the local pharmacy_test database enforced by test/setup.ts.
 
 ## Why not `@nestjs/idempotency`?
 
