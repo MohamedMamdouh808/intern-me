@@ -57,3 +57,15 @@ pids
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+/src/generated/prisma
+/node_modules
+/build
+# AI coding assistant files
+.agents/
+.claude/
+.windsurf/
+skills-lock.json
+
+
+
