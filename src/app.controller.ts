@@ -1,7 +1,12 @@
 import { Controller, Get } from '@nestjs/common';
+import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AppService } from './app.service.js';
 import {PrismaService} from './Database/prisma.service.js'
-@Controller()
+import { ApiStandardErrorResponses } from './common/decorators/api-standard-responses.decorator.js';
+import { HealthResponseDto } from './health-response.dto.js';
+
+@ApiTags('System')
+@Controller('health')
 export class AppController {
   constructor(
     private readonly appService: AppService,
@@ -9,8 +14,14 @@ export class AppController {
   ) {}
 
   @Get()
-  getHello(): string {
-    return this.appService.getHello();
+  @ApiOperation({ summary: 'Check API service health and contract version' })
+  @ApiOkResponse({
+    description: 'Service is healthy',
+    type: HealthResponseDto,
+  })
+  @ApiStandardErrorResponses([500])
+  getHealth(): HealthResponseDto {
+    return this.appService.getHealth();
   }
 
   @Get('db-test')

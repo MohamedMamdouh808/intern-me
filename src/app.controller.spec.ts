@@ -1,4 +1,4 @@
-import { Test, TestingModule } from '@nestjs/testing';
+import { Test, type TestingModule } from '@nestjs/testing';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { PrismaService } from './Database/prisma.service.js';
@@ -25,9 +25,12 @@ describe('AppController', () => {
     appController = app.get<AppController>(AppController);
   });
 
-  describe('root', () => {
-    it('should return "Hello World!"', () => {
-      expect(appController.getHello()).toBe('Hello World!');
+  describe('getHealth', () => {
+    it('returns ok health payload for v1', () => {
+      const result = appController.getHealth();
+      expect(result.status).toBe('ok');
+      expect(result.version).toBe('v1');
+      expect(typeof result.timestamp).toBe('string');
     });
   });
 });
