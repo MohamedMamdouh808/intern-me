@@ -7,6 +7,7 @@ import {
 
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../generated/prisma/client.js";
+import { validateDatabaseUrl } from "./database-url.js";
 
 @Injectable()
 export class PrismaService
@@ -15,7 +16,7 @@ export class PrismaService
 {
   constructor() {
     const adapter = new PrismaPg({
-      connectionString: process.env.DATABASE_URL!,
+      connectionString: validateDatabaseUrl(process.env.DATABASE_URL),
       max: 10,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
