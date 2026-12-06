@@ -142,7 +142,7 @@ export class IdempotencyService {
 
     if (tx) {
       // The caller owns the transaction; every statement must use it.
-      const existing = await tx.idempotencyRecord.findUnique({
+      const existing = await tx.idempotencyKey.findUnique({
         where: uniqueWhere,
       });
 
@@ -154,7 +154,7 @@ export class IdempotencyService {
     }
 
     // First, check whether this request was already completed.
-    const existing = await this.prisma.idempotencyRecord.findUnique({
+    const existing = await this.prisma.idempotencyKey.findUnique({
       where: uniqueWhere,
     });
 
@@ -192,7 +192,7 @@ export class IdempotencyService {
 
       // Another request using the same actor, operation, and key
       // may have completed first.
-      const completed = await this.prisma.idempotencyRecord.findUnique({
+      const completed = await this.prisma.idempotencyKey.findUnique({
         where: uniqueWhere,
       });
 
@@ -220,7 +220,7 @@ export class IdempotencyService {
     let record;
 
     try {
-      record = await tx.idempotencyRecord.create({
+      record = await tx.idempotencyKey.create({
         data: {
           ...recordData,
           requestHash,
@@ -244,7 +244,7 @@ export class IdempotencyService {
     const result = await businessOperation(tx);
 
     // Store the response in the same transaction as the business write.
-    await tx.idempotencyRecord.update({
+    await tx.idempotencyKey.update({
       where: { id: record.id },
       data: {
         responseStatus: result.status,

@@ -13,14 +13,14 @@ describe('IdempotencyService', () => {
   let service: IdempotencyService;
 
   const prismaMock = {
-    idempotencyRecord: {
+    idempotencyKey: {
       findUnique: vi.fn(),
     },
     $transaction: vi.fn(),
   };
 
   const txMock = {
-    idempotencyRecord: {
+    idempotencyKey: {
       findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
@@ -36,20 +36,20 @@ describe('IdempotencyService', () => {
       callback(txMock),
     );
 
-    txMock.idempotencyRecord.findUnique.mockResolvedValue(null);
+    txMock.idempotencyKey.findUnique.mockResolvedValue(null);
 
-    txMock.idempotencyRecord.create.mockResolvedValue({
+    txMock.idempotencyKey.create.mockResolvedValue({
       id: 'record-1',
     });
 
-    txMock.idempotencyRecord.update.mockResolvedValue({});
+    txMock.idempotencyKey.update.mockResolvedValue({});
   });
 
   let hashKeyCounter = 0;
 
   async function hashOf(payload: unknown): Promise<string> {
-    prismaMock.idempotencyRecord.findUnique.mockResolvedValue(null);
-    txMock.idempotencyRecord.create.mockClear();
+    prismaMock.idempotencyKey.findUnique.mockResolvedValue(null);
+    txMock.idempotencyKey.create.mockClear();
 
     await service.execute(
       {
@@ -61,13 +61,13 @@ describe('IdempotencyService', () => {
       vi.fn().mockResolvedValue({ status: 204 }),
     );
 
-    const createCall = txMock.idempotencyRecord.create.mock.calls[0];
+    const createCall = txMock.idempotencyKey.create.mock.calls[0];
 
     return createCall[0].data.requestHash as string;
   }
 
   it('executes a new request and stores its result', async () => {
-    prismaMock.idempotencyRecord.findUnique.mockResolvedValue(null);
+    prismaMock.idempotencyKey.findUnique.mockResolvedValue(null);
 
     const businessOperation = vi.fn().mockResolvedValue({
       status: 201,
@@ -91,8 +91,8 @@ describe('IdempotencyService', () => {
 
     expect(businessOperation).toHaveBeenCalledTimes(1);
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
-    expect(txMock.idempotencyRecord.create).toHaveBeenCalledTimes(1);
-    expect(txMock.idempotencyRecord.update).toHaveBeenCalledTimes(1);
+    expect(txMock.idempotencyKey.create).toHaveBeenCalledTimes(1);
+    expect(txMock.idempotencyKey.update).toHaveBeenCalledTimes(1);
   });
 
   it('returns the stored result when the same request is repeated', async () => {
@@ -103,11 +103,11 @@ describe('IdempotencyService', () => {
       responseBody: { message: 'Order created' },
     };
 
-    prismaMock.idempotencyRecord.findUnique
+    prismaMock.idempotencyKey.findUnique
       .mockResolvedValueOnce(null)
       .mockImplementationOnce(async () => storedRecord);
 
-    txMock.idempotencyRecord.create.mockImplementationOnce(async ({ data }) => {
+    txMock.idempotencyKey.create.mockImplementationOnce(async ({ data }) => {
       storedRecord.requestHash = data.requestHash;
       return { id: 'record-1' };
     });
@@ -140,7 +140,7 @@ describe('IdempotencyService', () => {
   });
 
   it('rejects reuse of a key with a different payload', async () => {
-    prismaMock.idempotencyRecord.findUnique.mockResolvedValue({
+    prismaMock.idempotencyKey.findUnique.mockResolvedValue({
       requestHash: 'different-request-hash',
       responseStatus: 201,
       responseBody: { message: 'Order created' },
@@ -178,14 +178,14 @@ describe('IdempotencyService', () => {
 
     // Both requests initially find no existing record.
     // The third lookup simulates finding the first request's result.
-    prismaMock.idempotencyRecord.findUnique
+    prismaMock.idempotencyKey.findUnique
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null)
       .mockImplementationOnce(async () => storedRecord);
 
     // Simulate the first transaction succeeding and the second
     // transaction receiving a unique-constraint conflict.
-    txMock.idempotencyRecord.create.mockImplementation(async ({ data }) => {
+    txMock.idempotencyKey.create.mockImplementation(async ({ data }) => {
       createCallCount++;
 
       if (createCallCount === 1) {
@@ -241,7 +241,7 @@ describe('IdempotencyService', () => {
   });
 
   it('propagates a unique constraint error from the business operation', async () => {
-    prismaMock.idempotencyRecord.findUnique.mockResolvedValue(null);
+    prismaMock.idempotencyKey.findUnique.mockResolvedValue(null);
 
     const uniqueError = {
       code: 'P2002',
@@ -264,7 +264,7 @@ describe('IdempotencyService', () => {
 
     // Only the initial lookup should happen.
     // The service must not perform a replay lookup for this error.
-    expect(prismaMock.idempotencyRecord.findUnique).toHaveBeenCalledTimes(1);
+    expect(prismaMock.idempotencyKey.findUnique).toHaveBeenCalledTimes(1);
 
     expect(businessOperation).toHaveBeenCalledTimes(1);
   });
@@ -277,11 +277,11 @@ describe('IdempotencyService', () => {
       responseBody: null as Prisma.JsonValue | null,
     };
 
-    prismaMock.idempotencyRecord.findUnique
+    prismaMock.idempotencyKey.findUnique
       .mockResolvedValueOnce(null)
       .mockImplementationOnce(async () => storedRecord);
 
-    txMock.idempotencyRecord.create.mockImplementationOnce(async ({ data }) => {
+    txMock.idempotencyKey.create.mockImplementationOnce(async ({ data }) => {
       storedRecord.requestHash = data.requestHash;
       return { id: 'record-1' };
     });
@@ -305,7 +305,7 @@ describe('IdempotencyService', () => {
 
     expect(secondResult).toEqual({ status: 204, body: undefined });
     expect(businessOperation).toHaveBeenCalledTimes(1);
-    expect(txMock.idempotencyRecord.update).toHaveBeenCalledWith({
+    expect(txMock.idempotencyKey.update).toHaveBeenCalledWith({
       where: { id: 'record-1' },
       data: {
         responseStatus: 204,
@@ -319,7 +319,7 @@ describe('IdempotencyService', () => {
       .update(JSON.stringify({ productId: 'product-1' }))
       .digest('hex');
 
-    prismaMock.idempotencyRecord.findUnique.mockResolvedValue({
+    prismaMock.idempotencyKey.findUnique.mockResolvedValue({
       requestHash,
       responseStatus: null,
       responseBody: { message: 'Incomplete' },
@@ -361,12 +361,12 @@ describe('IdempotencyService', () => {
     });
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
     expect(businessOperation).toHaveBeenCalledWith(txMock);
-    expect(txMock.idempotencyRecord.create).toHaveBeenCalledTimes(1);
-    expect(txMock.idempotencyRecord.update).toHaveBeenCalledTimes(1);
+    expect(txMock.idempotencyKey.create).toHaveBeenCalledTimes(1);
+    expect(txMock.idempotencyKey.update).toHaveBeenCalledTimes(1);
   });
 
   it('throws a conflict when the key is already in use inside a caller-provided transaction', async () => {
-    txMock.idempotencyRecord.create.mockRejectedValueOnce({
+    txMock.idempotencyKey.create.mockRejectedValueOnce({
       code: 'P2002',
     });
 
@@ -384,11 +384,11 @@ describe('IdempotencyService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
-    expect(txMock.idempotencyRecord.findUnique).toHaveBeenCalledTimes(1);
+    expect(txMock.idempotencyKey.findUnique).toHaveBeenCalledTimes(1);
   });
 
   it('passes explicit transaction timeout options', async () => {
-    prismaMock.idempotencyRecord.findUnique.mockResolvedValue(null);
+    prismaMock.idempotencyKey.findUnique.mockResolvedValue(null);
 
     const businessOperation = vi.fn().mockResolvedValue({
       status: 201,
@@ -452,7 +452,7 @@ describe('IdempotencyService', () => {
   });
 
   it('trims actorId, operation, and key', async () => {
-    prismaMock.idempotencyRecord.findUnique.mockResolvedValue(null);
+    prismaMock.idempotencyKey.findUnique.mockResolvedValue(null);
 
     await service.execute(
       {
@@ -464,7 +464,7 @@ describe('IdempotencyService', () => {
       vi.fn().mockResolvedValue({ status: 201, body: { ok: true } }),
     );
 
-    expect(prismaMock.idempotencyRecord.findUnique).toHaveBeenCalledWith({
+    expect(prismaMock.idempotencyKey.findUnique).toHaveBeenCalledWith({
       where: {
         actorId_operation_key: {
           actorId: 'user-1',
@@ -473,7 +473,7 @@ describe('IdempotencyService', () => {
         },
       },
     });
-    expect(txMock.idempotencyRecord.create).toHaveBeenCalledWith({
+    expect(txMock.idempotencyKey.create).toHaveBeenCalledWith({
       data: {
         actorId: 'user-1',
         operation: 'create-order',

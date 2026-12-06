@@ -19,7 +19,7 @@ describe('IdempotencyService - PostgreSQL integration', () => {
 
   afterEach(async () => {
     if (testActors.length > 0) {
-      await prisma.idempotencyRecord.deleteMany({
+      await prisma.idempotencyKey.deleteMany({
         where: {
           actorId: {
             in: [...testActors],
@@ -53,7 +53,7 @@ describe('IdempotencyService - PostgreSQL integration', () => {
       tx: Parameters<Parameters<typeof service.execute>[1]>[0],
     ) => {
       // Simulated business write using the same transaction.
-      await tx.idempotencyRecord.create({
+      await tx.idempotencyKey.create({
         data: {
           actorId,
           operation: 'test-business-effect',
@@ -77,14 +77,14 @@ describe('IdempotencyService - PostgreSQL integration', () => {
 
     expect(firstResult).toEqual(secondResult);
 
-    const businessEffects = await prisma.idempotencyRecord.count({
+    const businessEffects = await prisma.idempotencyKey.count({
       where: {
         actorId,
         operation: 'test-business-effect',
       },
     });
 
-    const idempotencyRecords = await prisma.idempotencyRecord.count({
+    const idempotencyKeys = await prisma.idempotencyKey.count({
       where: {
         actorId,
         operation: 'create-test-command',
@@ -93,7 +93,7 @@ describe('IdempotencyService - PostgreSQL integration', () => {
     });
 
     expect(businessEffects).toBe(1);
-    expect(idempotencyRecords).toBe(1);
+    expect(idempotencyKeys).toBe(1);
   });
 
   it('rolls back the idempotency record when the business operation fails', async () => {
@@ -112,7 +112,7 @@ describe('IdempotencyService - PostgreSQL integration', () => {
     const businessOperation = async (
       tx: Parameters<Parameters<typeof service.execute>[1]>[0],
     ) => {
-      await tx.idempotencyRecord.create({
+      await tx.idempotencyKey.create({
         data: {
           actorId,
           operation: 'test-business-effect',
@@ -128,14 +128,14 @@ describe('IdempotencyService - PostgreSQL integration', () => {
       'Simulated business failure',
     );
 
-    const businessEffects = await prisma.idempotencyRecord.count({
+    const businessEffects = await prisma.idempotencyKey.count({
       where: {
         actorId,
         operation: 'test-business-effect',
       },
     });
 
-    const idempotencyRecords = await prisma.idempotencyRecord.count({
+    const idempotencyKeys = await prisma.idempotencyKey.count({
       where: {
         actorId,
         operation: 'create-test-command',
@@ -144,7 +144,7 @@ describe('IdempotencyService - PostgreSQL integration', () => {
     });
 
     expect(businessEffects).toBe(0);
-    expect(idempotencyRecords).toBe(0);
+    expect(idempotencyKeys).toBe(0);
   });
 
   it('rejects a reused key with a different payload', async () => {
@@ -164,7 +164,7 @@ describe('IdempotencyService - PostgreSQL integration', () => {
     const businessOperation = async (
       tx: Parameters<Parameters<typeof service.execute>[1]>[0],
     ) => {
-      await tx.idempotencyRecord.create({
+      await tx.idempotencyKey.create({
         data: {
           actorId,
           operation: 'test-business-effect',
@@ -196,7 +196,7 @@ describe('IdempotencyService - PostgreSQL integration', () => {
       ),
     ).rejects.toBeInstanceOf(ConflictException);
 
-    const businessEffects = await prisma.idempotencyRecord.count({
+    const businessEffects = await prisma.idempotencyKey.count({
       where: {
         actorId,
         operation: 'test-business-effect',
