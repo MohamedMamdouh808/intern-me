@@ -11,6 +11,22 @@ describe('IdempotencyService - PostgreSQL integration', () => {
 
   const testActors: string[] = [];
 
+  // idempotency_keys.actor_id is a UUID foreign key to users, so every test
+  // needs a real user row.
+  async function createActor(): Promise<string> {
+    const id = randomUUID();
+    await prisma.user.create({
+      data: {
+        id,
+        fullName: 'Idempotency Test Actor',
+        phone: `t${id.replaceAll("-", "").slice(0, 20)}`,
+        passwordHash: 'not-a-real-hash',
+      },
+    });
+    testActors.push(id);
+    return id;
+  }
+
   beforeAll(async () => {
     prisma = new PrismaService();
     service = new IdempotencyService(prisma);
@@ -27,6 +43,8 @@ describe('IdempotencyService - PostgreSQL integration', () => {
         },
       });
 
+      await prisma.user.deleteMany({ where: { id: { in: [...testActors] } } });
+
       testActors.length = 0;
     }
   });
@@ -36,8 +54,7 @@ describe('IdempotencyService - PostgreSQL integration', () => {
   });
 
   it('creates only one business effect for concurrent identical requests', async () => {
-    const actorId = `test-${randomUUID()}`;
-    testActors.push(actorId);
+    const actorId = await createActor();
 
     const options = {
       actorId,
@@ -97,8 +114,7 @@ describe('IdempotencyService - PostgreSQL integration', () => {
   });
 
   it('rolls back the idempotency record when the business operation fails', async () => {
-    const actorId = `test-${randomUUID()}`;
-    testActors.push(actorId);
+    const actorId = await createActor();
 
     const options = {
       actorId,
@@ -148,8 +164,7 @@ describe('IdempotencyService - PostgreSQL integration', () => {
   });
 
   it('rejects a reused key with a different payload', async () => {
-    const actorId = `test-${randomUUID()}`;
-    testActors.push(actorId);
+    const actorId = await createActor();
 
     const options = {
       actorId,

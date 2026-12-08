@@ -16,6 +16,7 @@ import {
   ValidationPipe,
   VersioningType,
 } from '@nestjs/common';
+import { Public } from '@nestjs/authentication';
 import {
   ApiOperation,
   ApiProperty,
@@ -69,6 +70,7 @@ class SampleMedicineResponseDto {
 }
 
 @ApiTags('Contract Verification')
+@Public()
 @Controller('contract-test')
 class ContractTestController {
   @Post('items')

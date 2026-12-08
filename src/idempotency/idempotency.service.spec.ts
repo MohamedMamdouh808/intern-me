@@ -502,13 +502,13 @@ describe('IdempotencyService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('rejects a key longer than 255 characters', async () => {
+  it('rejects a key longer than 150 characters', async () => {
     await expect(
       service.execute(
         {
           actorId: 'user-1',
           operation: 'create-order',
-          key: 'a'.repeat(256),
+          key: 'a'.repeat(151),
           payload: {},
         },
         vi.fn(),

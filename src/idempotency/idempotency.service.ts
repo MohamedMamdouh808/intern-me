@@ -112,9 +112,9 @@ export class IdempotencyService {
       );
     }
 
-    if (key.length > 255) {
+    if (key.length > 150) {
       throw new BadRequestException(
-        'Idempotency key must be 255 characters or fewer',
+        'Idempotency key must be 150 characters or fewer',
       );
     }
 

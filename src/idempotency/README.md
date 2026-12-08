@@ -35,7 +35,7 @@ authenticated user's id as `actorId`; never take it from the request body.
 
 ## Errors
 
-- `400` — missing or blank actor, operation, or key; key over 255 characters
+- `400` — missing or blank actor, operation, or key; key over 150 characters
   or outside `[A-Za-z0-9._:-]`; operation over 100 characters.
 - `409` — the key was used with a different payload, or a caller-provided
   transaction hit the unique constraint.
