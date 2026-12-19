@@ -1,0 +1,1104 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum StaffStatus {
+  active
+  on_leave
+  suspended
+  terminated
+
+  @@map("staff_status")
+}
+
+enum StaffRoleEnum {
+  admin
+  branch_manager
+  pharmacist
+  cashier
+  warehouse_keeper
+  purchasing_officer
+  delivery_driver
+
+  @@map("staff_role")
+}
+
+enum LocationKind {
+  section
+  shelf
+  bin
+
+  @@map("location_kind")
+}
+
+enum PurchaseOrderStatus {
+  draft
+  submitted
+  partially_received
+  received
+  cancelled
+
+  @@map("purchase_order_status")
+}
+
+enum ReceiptStatus {
+  draft
+  posted
+  cancelled
+
+  @@map("receipt_status")
+}
+
+enum TransferStatus {
+  draft
+  in_transit
+  received
+  cancelled
+
+  @@map("transfer_status")
+}
+
+enum OrderStatus {
+  pending_review
+  approved
+  packed
+  dispatched
+  delivered
+  failed
+  rejected
+  cancelled
+
+  @@map("order_status")
+}
+
+enum ReservationStatus {
+  active
+  consumed
+  released
+
+  @@map("reservation_status")
+}
+
+enum DeliveryStatus {
+  pending
+  assigned
+  in_transit
+  delivered
+  failed
+  cancelled
+  returned
+
+  @@map("delivery_status")
+}
+
+enum DeliveryAttemptStatus {
+  in_progress
+  delivered
+  failed
+
+  @@map("delivery_attempt_status")
+}
+
+enum SaleStatus {
+  posted
+  partially_refunded
+  refunded
+
+  @@map("sale_status")
+}
+
+enum PaymentMethod {
+  cash
+  demo_card
+  cod
+
+  @@map("payment_method")
+}
+
+enum MovementType {
+  receipt
+  sale
+  reserve
+  release
+  dispatch
+  receive
+  return
+  adjust
+  quarantine
+  release_quarantine
+  disposal
+  relocate_out
+  relocate_in
+
+  @@map("movement_type")
+}
+
+enum DocumentStatus {
+  draft
+  approved
+  archived
+
+  @@map("document_status")
+}
+
+enum OcrStatus {
+  pending
+  processing
+  review_required
+  completed
+  failed
+
+  @@map("ocr_status")
+}
+
+enum SuggestionStatus {
+  pending
+  approved
+  rejected
+
+  @@map("suggestion_status")
+}
+
+enum RiskLevel {
+  low
+  medium
+  high
+  critical
+
+  @@map("risk_level")
+}
+
+enum PrescriptionStatus {
+  pending
+  approved
+  rejected
+
+  @@map("prescription_status")
+}
+
+enum OutboxStatus {
+  pending
+  processing
+  published
+  failed
+
+  @@map("outbox_status")
+}
+
+enum AiFeature {
+  rag
+  analytics
+
+  @@map("ai_feature")
+}
+
+enum StockoutSource {
+  checkout
+  availability
+  snapshot
+
+  @@map("stockout_source")
+}
+
+// ============================================
+// Procurement Module
+// ============================================
+
+model Vendor {
+  id                  String  @id @default(uuid()) @db.Uuid
+  name                String  @db.VarChar(150)
+  phone               String? @db.VarChar(30)
+  email               String? @db.VarChar(150)
+  active              Boolean @default(true)
+  code                String  @unique @db.VarChar(40)
+  defaultLeadTimeDays Int     @default(7) @map("default_lead_time_days")
+
+  purchaseOrders           PurchaseOrder[]           @relation("VendorPurchaseOrder")
+  vendorMedicines          VendorMedicine[]          @relation("VendorMedicineVendor")
+  replenishmentSuggestions ReplenishmentSuggestion[]
+
+  @@map("vendors")
+}
+
+model VendorMedicine {
+  vendorId         String   @map("vendor_id") @db.Uuid
+  medicineId       String   @map("medicine_id") @db.Uuid
+  vendorSku        String?  @map("vendor_sku") @db.VarChar(80)
+  leadTimeDays     Int?     @map("lead_time_days")
+  minOrderQuantity Int      @default(1) @map("min_order_quantity")
+  orderMultiple    Int      @default(1) @map("order_multiple")
+  quotedUnitCost   Decimal? @map("quoted_unit_cost") @db.Decimal(12, 2)
+
+  vendor   Vendor   @relation("VendorMedicineVendor", fields: [vendorId], references: [id])
+  medicine Medicine @relation("VendorMedicineMedicine", fields: [medicineId], references: [id])
+
+  @@id([vendorId, medicineId])
+  @@map("vendor_medicines")
+}
+
+model PurchaseOrder {
+  id                 String              @id @default(uuid()) @db.Uuid
+  poNumber           String              @unique @map("po_number") @db.VarChar(50)
+  vendorId           String              @map("vendor_id") @db.Uuid
+  branchId           String              @map("branch_id") @db.Uuid
+  status             PurchaseOrderStatus @default(draft) @map("status")
+  createdBy          String              @map("created_by") @db.Uuid
+  expectedAt         DateTime?           @map("expected_at") @db.Date
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  submittedBy        String?             @map("submitted_by") @db.Uuid
+  submittedAt        DateTime?           @map("submitted_at") @db.Timestamptz(6)
+  cancelledBy        String?             @map("cancelled_by") @db.Uuid
+  cancelledAt        DateTime?           @map("cancelled_at") @db.Timestamptz(6)
+  cancellationReason String?             @map("cancellation_reason") @db.Text
+
+  vendor          Vendor              @relation("VendorPurchaseOrder", fields: [vendorId], references: [id])
+  branch          Branch              @relation("PurchaseOrderBranch", fields: [branchId], references: [id])
+  createdByUser   User                @relation("PurchaseOrderCreatedBy", fields: [createdBy], references: [id])
+  submittedByUser User?               @relation("PurchaseOrderSubmittedBy", fields: [submittedBy], references: [id])
+  cancelledByUser User?               @relation("PurchaseOrderCancelledBy", fields: [cancelledBy], references: [id])
+  items           PurchaseOrderItem[]
+  goodsReceipts   GoodsReceipt[]
+
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id              String  @id @default(uuid()) @db.Uuid
+  purchaseOrderId String  @map("purchase_order_id") @db.Uuid
+  medicineId      String  @map("medicine_id") @db.Uuid
+  orderedQuantity Int     @map("ordered_quantity")
+  unitCost        Decimal @map("unit_cost") @db.Decimal(12, 2)
+
+  purchaseOrder           PurchaseOrder            @relation(fields: [purchaseOrderId], references: [id])
+  medicine                Medicine                 @relation(fields: [medicineId], references: [id])
+  goodsReceiptItems       GoodsReceiptItem[]
+  replenishmentSuggestion ReplenishmentSuggestion? @relation("ReplenishmentSuggestionPoItem")
+
+  @@unique([purchaseOrderId, medicineId])
+  @@map("purchase_order_items")
+}
+
+model GoodsReceipt {
+  id                  String        @id @default(uuid()) @db.Uuid
+  purchaseOrderId     String        @map("purchase_order_id") @db.Uuid
+  receiptNumber       String        @unique @map("receipt_number") @db.VarChar(50)
+  vendorInvoiceNumber String?       @map("vendor_invoice_number") @db.VarChar(100)
+  status              ReceiptStatus @default(draft) @map("status")
+  postedBy            String?       @map("posted_by") @db.Uuid
+  postedAt            DateTime?     @map("posted_at") @db.Timestamptz(6)
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  purchaseOrder PurchaseOrder      @relation(fields: [purchaseOrderId], references: [id])
+  postedByUser  User?              @relation("GoodsReceiptPostedBy", fields: [postedBy], references: [id])
+  items         GoodsReceiptItem[]
+  ocrJobs       OcrJob[]
+
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptItem {
+  id        String  @id @default(uuid()) @db.Uuid
+  receiptId String  @map("receipt_id") @db.Uuid
+  poItemId  String  @map("po_item_id") @db.Uuid
+  balanceId String  @map("balance_id") @db.Uuid
+  quantity  Int     @map("quantity")
+  unitCost  Decimal @map("unit_cost") @db.Decimal(12, 2)
+
+  receipt        GoodsReceipt      @relation(fields: [receiptId], references: [id])
+  poItem         PurchaseOrderItem @relation(fields: [poItemId], references: [id])
+  balance        InventoryBalance  @relation(fields: [balanceId], references: [id])
+  stockMovements StockMovement[]
+
+  @@map("goods_receipt_items")
+}
+
+model Transfer {
+  id                  String         @id @default(uuid()) @db.Uuid
+  transferNumber      String         @unique @map("transfer_number") @db.VarChar(50)
+  sourceBranchId      String         @map("source_branch_id") @db.Uuid
+  destinationBranchId String         @map("destination_branch_id") @db.Uuid
+  status              TransferStatus @default(draft) @map("status")
+  requestedBy         String         @map("requested_by") @db.Uuid
+  dispatchedBy        String?        @map("dispatched_by") @db.Uuid
+  receivedBy          String?        @map("received_by") @db.Uuid
+  dispatchedAt        DateTime?      @map("dispatched_at") @db.Timestamptz(6)
+  receivedAt          DateTime?      @map("received_at") @db.Timestamptz(6)
+
+  sourceBranch      Branch         @relation("TransferSource", fields: [sourceBranchId], references: [id])
+  destinationBranch Branch         @relation("TransferDestination", fields: [destinationBranchId], references: [id])
+  requestedByUser   User           @relation("TransferRequestedBy", fields: [requestedBy], references: [id])
+  dispatchedByUser  User?          @relation("TransferDispatchedBy", fields: [dispatchedBy], references: [id])
+  receivedByUser    User?          @relation("TransferReceivedBy", fields: [receivedBy], references: [id])
+  items             TransferItem[]
+
+  @@map("transfers")
+}
+
+model TransferItem {
+  id                   String @id @default(uuid()) @db.Uuid
+  transferId           String @map("transfer_id") @db.Uuid
+  sourceBalanceId      String @map("source_balance_id") @db.Uuid
+  destinationBalanceId String @map("destination_balance_id") @db.Uuid
+  quantity             Int    @map("quantity")
+
+  transfer           Transfer         @relation(fields: [transferId], references: [id])
+  sourceBalance      InventoryBalance @relation("TransferItemSource", fields: [sourceBalanceId], references: [id])
+  destinationBalance InventoryBalance @relation("TransferItemDestination", fields: [destinationBalanceId], references: [id])
+  stockMovements     StockMovement[]
+
+  @@map("transfer_items")
+}
+
+// ============================================
+// Point of Sale Module
+// ============================================
+
+model Sale {
+  id            String     @id @default(uuid()) @db.Uuid
+  invoiceNumber String     @unique @map("invoice_number") @db.VarChar(50)
+  branchId      String     @map("branch_id") @db.Uuid
+  orderId       String?    @unique @map("order_id") @db.Uuid
+  customerId    String?    @map("customer_id") @db.Uuid
+  issuedBy      String     @map("issued_by") @db.Uuid
+  pharmacistId  String?    @map("pharmacist_id") @db.Uuid
+  status        SaleStatus @default(posted) @map("status")
+  subtotal      Decimal    @map("subtotal") @db.Decimal(12, 2)
+  discount      Decimal    @default(0) @map("discount") @db.Decimal(12, 2)
+  deliveryFee   Decimal    @default(0) @map("delivery_fee") @db.Decimal(12, 2)
+  total         Decimal    @map("total") @db.Decimal(12, 2)
+  issuedAt      DateTime   @default(now()) @map("issued_at") @db.Timestamptz(6)
+
+  branch        Branch         @relation("SaleBranch", fields: [branchId], references: [id])
+  order         CustomerOrder? @relation("SaleOrder", fields: [orderId], references: [id], onDelete: SetNull)
+  customer      User?          @relation("SaleCustomer", fields: [customerId], references: [id])
+  issuedByUser  User           @relation("SaleIssuedBy", fields: [issuedBy], references: [id])
+  pharmacist    User?          @relation("SalePharmacist", fields: [pharmacistId], references: [id])
+  items         SaleItem[]
+  payments      SalePayment[]
+  returns       SaleReturn[]
+  prescriptions Prescription[] @relation("PrescriptionSale")
+
+  @@index([branchId, issuedAt])
+  @@map("sales")
+}
+
+model SaleItem {
+  id                  String   @id @default(uuid()) @db.Uuid
+  saleId              String   @map("sale_id") @db.Uuid
+  balanceId           String   @map("balance_id") @db.Uuid
+  quantity            Int      @map("quantity")
+  productNameSnapshot String   @map("product_name_snapshot") @db.VarChar(200)
+  unitPrice           Decimal  @map("unit_price") @db.Decimal(12, 2)
+  unitCostSnapshot    Decimal? @map("unit_cost_snapshot") @db.Decimal(12, 2)
+
+  sale            Sale             @relation(fields: [saleId], references: [id])
+  balance         InventoryBalance @relation(fields: [balanceId], references: [id])
+  saleReturnItems SaleReturnItem[]
+  stockMovements  StockMovement[]
+
+  @@map("sale_items")
+}
+
+model SalePayment {
+  id           String        @id @default(uuid()) @db.Uuid
+  saleId       String        @map("sale_id") @db.Uuid
+  method       PaymentMethod @map("method")
+  amount       Decimal       @map("amount") @db.Decimal(12, 2)
+  collectedBy  String        @map("collected_by") @db.Uuid
+  collectedAt  DateTime      @default(now()) @map("collected_at") @db.Timestamptz(6)
+  reversalOfId String?       @unique @map("reversal_of_id") @db.Uuid
+  returnId     String?       @map("return_id") @db.Uuid
+  operationKey String        @unique @map("operation_key") @db.VarChar(150)
+
+  sale            Sale         @relation(fields: [saleId], references: [id])
+  reversalOf      SalePayment? @relation("SalePaymentReversal", fields: [reversalOfId], references: [id])
+  reversal        SalePayment? @relation("SalePaymentReversal")
+  saleReturn      SaleReturn?  @relation(fields: [returnId], references: [id])
+  collectedByUser User         @relation("SalePaymentCollectedBy", fields: [collectedBy], references: [id])
+
+  @@map("sale_payments")
+}
+
+model SaleReturn {
+  id         String   @id @default(uuid()) @db.Uuid
+  saleId     String   @map("sale_id") @db.Uuid
+  acceptedBy String   @map("accepted_by") @db.Uuid
+  reason     String   @db.Text
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  sale           Sale             @relation(fields: [saleId], references: [id])
+  acceptedByUser User             @relation("SaleReturnAcceptedBy", fields: [acceptedBy], references: [id])
+  items          SaleReturnItem[]
+  payments       SalePayment[]
+
+  @@map("sale_returns")
+}
+
+model SaleReturnItem {
+  id           String  @id @default(uuid()) @db.Uuid
+  returnId     String  @map("return_id") @db.Uuid
+  saleItemId   String  @map("sale_item_id") @db.Uuid
+  quantity     Int     @map("quantity")
+  refundAmount Decimal @default(0) @map("refund_amount") @db.Decimal(12, 2)
+
+  return         SaleReturn      @relation(fields: [returnId], references: [id])
+  saleItem       SaleItem        @relation(fields: [saleItemId], references: [id])
+  stockMovements StockMovement[] @relation("StockMovementReturnItem")
+
+  @@map("sale_return_items")
+}
+
+// ============================================
+// Mobile Orders Module
+// ============================================
+
+model CustomerAddress {
+  id          String  @id @default(uuid()) @db.Uuid
+  customerId  String  @map("customer_id") @db.Uuid
+  addressText String  @map("address_text") @db.Text
+  label       String? @db.VarChar(50)
+
+  customer User @relation("CustomerAddressCustomer", fields: [customerId], references: [id])
+
+  @@map("customer_addresses")
+}
+
+model CustomerOrder {
+  id                 String      @id @default(uuid()) @db.Uuid
+  orderNumber        String      @unique @map("order_number") @db.VarChar(50)
+  customerId         String      @map("customer_id") @db.Uuid
+  branchId           String      @map("branch_id") @db.Uuid
+  addressSnapshot    String      @map("address_snapshot") @db.Text
+  phoneSnapshot      String      @map("phone_snapshot") @db.VarChar(30)
+  status             OrderStatus @default(pending_review) @map("status")
+  deliveryFee        Decimal     @default(0) @map("delivery_fee") @db.Decimal(12, 2)
+  reviewedBy         String?     @map("reviewed_by") @db.Uuid
+  reviewedAt         DateTime?   @map("reviewed_at") @db.Timestamptz(6)
+  reviewNote         String?     @map("review_note") @db.Text
+  createdAt          DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  subtotal           Decimal     @map("subtotal") @db.Decimal(12, 2)
+  total              Decimal     @map("total") @db.Decimal(12, 2)
+  cancellationReason String?     @map("cancellation_reason") @db.Text
+  updatedAt          DateTime    @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  customer       User                 @relation("CustomerOrderCustomer", fields: [customerId], references: [id])
+  branch         Branch               @relation("CustomerOrderBranch", fields: [branchId], references: [id])
+  reviewedByUser User?                @relation("CustomerOrderReviewedBy", fields: [reviewedBy], references: [id])
+  items          CustomerOrderItem[]
+  prescriptions  Prescription[]
+  delivery       Delivery?
+  sales          Sale[]               @relation("SaleOrder")
+  statusHistory  OrderStatusHistory[]
+
+  @@index([branchId, status])
+  @@index([customerId, createdAt])
+  @@map("customer_orders")
+}
+
+model CustomerOrderItem {
+  id         String  @id @default(uuid()) @db.Uuid
+  orderId    String  @map("order_id") @db.Uuid
+  medicineId String  @map("medicine_id") @db.Uuid
+  quantity   Int     @map("quantity")
+  unitPrice  Decimal @map("unit_price") @db.Decimal(12, 2)
+
+  order        CustomerOrder      @relation(fields: [orderId], references: [id])
+  medicine     Medicine           @relation(fields: [medicineId], references: [id])
+  reservations StockReservation[]
+
+  @@unique([orderId, medicineId])
+  @@map("customer_order_items")
+}
+
+model Prescription {
+  id               String             @id @default(uuid()) @db.Uuid
+  orderId          String?            @map("order_id") @db.Uuid
+  saleId           String?            @map("sale_id") @db.Uuid
+  branchId         String             @map("branch_id") @db.Uuid
+  uploadedBy       String             @map("uploaded_by") @db.Uuid
+  customerId       String?            @map("customer_id") @db.Uuid
+  privateObjectKey String             @unique @map("private_object_key") @db.Text
+  status           PrescriptionStatus @default(pending) @map("status")
+  reviewedBy       String?            @map("reviewed_by") @db.Uuid
+  reviewedAt       DateTime?          @map("reviewed_at") @db.Timestamptz(6)
+  reviewNote       String?            @map("review_note") @db.Text
+  uploadedAt       DateTime           @default(now()) @map("uploaded_at") @db.Timestamptz(6)
+  expiresAt        DateTime?          @map("expires_at") @db.Timestamptz(6)
+
+  order          CustomerOrder? @relation(fields: [orderId], references: [id])
+  sale           Sale?          @relation("PrescriptionSale", fields: [saleId], references: [id])
+  branch         Branch         @relation("PrescriptionBranch", fields: [branchId], references: [id])
+  uploadedByUser User           @relation("PrescriptionUploadedBy", fields: [uploadedBy], references: [id])
+  customer       User?          @relation("PrescriptionCustomer", fields: [customerId], references: [id])
+  reviewedByUser User?          @relation("PrescriptionReviewedBy", fields: [reviewedBy], references: [id])
+
+  @@index([uploadedBy, uploadedAt])
+  @@index([orderId])
+  @@index([saleId])
+  @@map("prescriptions")
+}
+
+model StockReservation {
+  id          String            @id @default(uuid()) @db.Uuid
+  orderItemId String            @map("order_item_id") @db.Uuid
+  balanceId   String            @map("balance_id") @db.Uuid
+  quantity    Int               @map("quantity")
+  status      ReservationStatus @default(active) @map("status")
+  expiresAt   DateTime          @map("expires_at") @db.Timestamptz(6)
+
+  orderItem      CustomerOrderItem @relation(fields: [orderItemId], references: [id])
+  balance        InventoryBalance  @relation(fields: [balanceId], references: [id])
+  stockMovements StockMovement[]
+
+  @@index([orderItemId, balanceId])
+  @@index([status, expiresAt])
+  @@map("stock_reservations")
+}
+
+model Delivery {
+  id             String         @id @default(uuid()) @db.Uuid
+  orderId        String         @unique @map("order_id") @db.Uuid
+  driverId       String?        @map("driver_id") @db.Uuid
+  status         DeliveryStatus @default(pending) @map("status")
+  assignedAt     DateTime?      @map("assigned_at") @db.Timestamptz(6)
+  deliveredAt    DateTime?      @map("delivered_at") @db.Timestamptz(6)
+  proofObjectKey String?        @map("proof_object_key") @db.Text
+  notes          String?        @db.Text
+  dispatchedAt   DateTime?      @map("dispatched_at") @db.Timestamptz(6)
+  failureReason  String?        @map("failure_reason") @db.Text
+  updatedAt      DateTime       @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  order    CustomerOrder     @relation(fields: [orderId], references: [id])
+  driver   User?             @relation("DeliveryDriver", fields: [driverId], references: [id])
+  attempts DeliveryAttempt[]
+
+  @@map("deliveries")
+}
+
+model DeliveryAttempt {
+  id             String                @id @default(uuid()) @db.Uuid
+  deliveryId     String                @map("delivery_id") @db.Uuid
+  driverId       String                @map("driver_id") @db.Uuid
+  attemptNumber  Int                   @map("attempt_number")
+  status         DeliveryAttemptStatus @default(in_progress) @map("status")
+  startedAt      DateTime              @map("started_at") @db.Timestamptz(6)
+  finishedAt     DateTime?             @map("finished_at") @db.Timestamptz(6)
+  failureReason  String?               @map("failure_reason") @db.Text
+  proofObjectKey String?               @map("proof_object_key") @db.Text
+
+  delivery Delivery @relation(fields: [deliveryId], references: [id])
+  driver   User     @relation("DeliveryAttemptDriver", fields: [driverId], references: [id])
+
+  @@unique([deliveryId, attemptNumber])
+  @@map("delivery_attempts")
+}
+
+model OrderStatusHistory {
+  id             String       @id @default(uuid()) @db.Uuid
+  orderId        String       @map("order_id") @db.Uuid
+  previousStatus OrderStatus? @map("previous_status")
+  newStatus      OrderStatus  @map("new_status")
+  actorId        String?      @map("actor_id") @db.Uuid
+  reason         String?      @db.Text
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  order CustomerOrder @relation(fields: [orderId], references: [id])
+  actor User?         @relation("OrderStatusHistoryActor", fields: [actorId], references: [id])
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
+
+// ============================================
+// AI Engineering Module
+// ============================================
+
+model KnowledgeDocument {
+  id          String         @id @default(uuid()) @db.Uuid
+  title       String         @db.VarChar(200)
+  version     Int            @map("version")
+  branchId    String?        @map("branch_id") @db.Uuid
+  objectKey   String         @map("object_key") @db.Text
+  status      DocumentStatus @default(draft) @map("status")
+  approvedBy  String?        @map("approved_by") @db.Uuid
+  approvedAt  DateTime?      @map("approved_at") @db.Timestamptz(6)
+  documentKey String         @map("document_key") @db.Uuid
+  uploadedBy  String         @map("uploaded_by") @db.Uuid
+  effectiveAt DateTime?      @map("effective_at") @db.Timestamptz(6)
+  archivedAt  DateTime?      @map("archived_at") @db.Timestamptz(6)
+
+  branch         Branch?          @relation("KnowledgeDocumentBranch", fields: [branchId], references: [id])
+  approvedByUser User?            @relation("KnowledgeDocumentApprovedBy", fields: [approvedBy], references: [id])
+  uploadedByUser User             @relation("KnowledgeDocumentUploadedBy", fields: [uploadedBy], references: [id])
+  chunks         KnowledgeChunk[]
+
+  @@unique([documentKey, version])
+  @@map("knowledge_documents")
+}
+
+model KnowledgeChunk {
+  id           String @id @default(uuid()) @db.Uuid
+  documentId   String @map("document_id") @db.Uuid
+  chunkIndex   Int    @map("chunk_index")
+  content      String @db.Text
+  embeddingKey String @map("embedding_key") @db.Text
+
+  document KnowledgeDocument @relation(fields: [documentId], references: [id])
+
+  @@unique([documentId, chunkIndex])
+  @@map("knowledge_chunks")
+}
+
+model OcrJob {
+  id               String    @id @default(uuid()) @db.Uuid
+  branchId         String    @map("branch_id") @db.Uuid
+  uploadedBy       String    @map("uploaded_by") @db.Uuid
+  objectKey        String    @map("object_key") @db.Text
+  fileHash         String    @map("file_hash") @db.VarChar(128)
+  status           OcrStatus @default(pending) @map("status")
+  extraction       Json      @map("extraction") @db.Json
+  correctedPayload Json?     @map("corrected_payload") @db.Json
+  receiptId        String?   @unique @map("receipt_id") @db.Uuid
+  reviewedBy       String?   @map("reviewed_by") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  attemptCount     Int       @default(0) @map("attempt_count")
+  lastError        String?   @map("last_error") @db.Text
+  completedAt      DateTime? @map("completed_at") @db.Timestamptz(6)
+
+  branch         Branch        @relation("OcrJobBranch", fields: [branchId], references: [id])
+  uploadedByUser User          @relation("OcrJobUploadedBy", fields: [uploadedBy], references: [id])
+  receipt        GoodsReceipt? @relation(fields: [receiptId], references: [id])
+  reviewedByUser User?         @relation("OcrJobReviewedBy", fields: [reviewedBy], references: [id])
+
+  @@index([branchId, fileHash])
+  @@map("ocr_jobs")
+}
+
+model ReplenishmentSuggestion {
+  id                String           @id @default(uuid()) @db.Uuid
+  branchId          String           @map("branch_id") @db.Uuid
+  medicineId        String           @map("medicine_id") @db.Uuid
+  generatedAt       DateTime         @default(now()) @map("generated_at") @db.Timestamptz(6)
+  modelVersion      String           @map("model_version") @db.VarChar(80)
+  inputSnapshot     Json             @map("input_snapshot") @db.Json
+  suggestedQuantity Int              @map("suggested_quantity")
+  status            SuggestionStatus @default(pending) @map("status")
+  reviewedBy        String?          @map("reviewed_by") @db.Uuid
+  resultingPoItemId String?          @unique @map("resulting_po_item_id") @db.Uuid
+  vendorId          String?          @map("vendor_id") @db.Uuid
+  estimatedCost     Decimal?         @map("estimated_cost") @db.Decimal(12, 2)
+  dataQuality       String?          @map("data_quality") @db.VarChar(50)
+  approvedQuantity  Int?             @map("approved_quantity")
+  reviewedAt        DateTime?        @map("reviewed_at") @db.Timestamptz(6)
+  reviewNote        String?          @map("review_note") @db.Text
+
+  branch          Branch             @relation("ReplenishmentSuggestionBranch", fields: [branchId], references: [id])
+  medicine        Medicine           @relation(fields: [medicineId], references: [id])
+  reviewedByUser  User?              @relation("ReplenishmentSuggestionReviewedBy", fields: [reviewedBy], references: [id])
+  resultingPoItem PurchaseOrderItem? @relation("ReplenishmentSuggestionPoItem", fields: [resultingPoItemId], references: [id])
+  vendor          Vendor?            @relation(fields: [vendorId], references: [id])
+
+  @@index([branchId, medicineId, generatedAt])
+  @@map("replenishment_suggestions")
+}
+
+model ExpiryRiskSnapshot {
+  id               String    @id @default(uuid()) @db.Uuid
+  balanceId        String    @map("balance_id") @db.Uuid
+  calculatedAt     DateTime  @default(now()) @map("calculated_at") @db.Timestamptz(6)
+  expectedDemand   Decimal   @map("expected_demand") @db.Decimal(12, 2)
+  atRiskQuantity   Int       @map("at_risk_quantity")
+  riskLevel        RiskLevel @map("risk_level")
+  inputSnapshot    Json      @map("input_snapshot") @db.Json
+  modelVersion     String    @map("model_version") @db.VarChar(80)
+  daysToExpiry     Int       @map("days_to_expiry")
+  eligibleQuantity Int       @map("eligible_quantity")
+
+  balance InventoryBalance @relation(fields: [balanceId], references: [id])
+
+  @@index([balanceId, calculatedAt])
+  @@map("expiry_risk_snapshots")
+}
+
+model AiQueryLog {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  branchId     String?   @map("branch_id") @db.Uuid
+  feature      AiFeature @map("feature")
+  sourceRefs   Json?     @map("source_refs") @db.Json
+  modelVersion String?   @map("model_version") @db.VarChar(80)
+  durationMs   Int?      @map("duration_ms")
+  outcome      String    @map("outcome") @db.VarChar(30)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user   User    @relation("AiQueryLogUser", fields: [userId], references: [id])
+  branch Branch? @relation("AiQueryLogBranch", fields: [branchId], references: [id])
+
+  @@map("ai_query_logs")
+}
+
+// ============================================
+// Shared Services Module
+// ============================================
+
+model IdempotencyKey {
+  id             String    @id @default(uuid()) @db.Uuid
+  actorId        String    @map("actor_id") @db.Uuid
+  operation      String    @map("operation") @db.VarChar(100)
+  key            String    @map("key") @db.VarChar(150)
+  requestHash    String    @map("request_hash") @db.VarChar(128)
+  responseStatus Int?      @map("response_status")
+  responseBody   Json?     @map("response_body") @db.Json
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
+
+  actor User @relation("IdempotencyKeyActor", fields: [actorId], references: [id])
+
+  @@unique([actorId, operation, key])
+  @@map("idempotency_keys")
+}
+
+model AuditEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String   @map("actor_id") @db.Uuid
+  branchId   String?  @map("branch_id") @db.Uuid
+  action     String   @map("action") @db.VarChar(80)
+  entityType String   @map("entity_type") @db.VarChar(80)
+  entityId   String   @map("entity_id") @db.Uuid
+  requestId  String?  @map("request_id") @db.VarChar(100)
+  details    Json?    @map("details") @db.Json
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actor  User    @relation("AuditEventActor", fields: [actorId], references: [id])
+  branch Branch? @relation("AuditEventBranch", fields: [branchId], references: [id])
+
+  @@map("audit_events")
+}
+
+model OutboxEvent {
+  id            String       @id @default(uuid()) @db.Uuid
+  branchId      String?      @map("branch_id") @db.Uuid
+  eventType     String       @map("event_type") @db.VarChar(80)
+  aggregateType String       @map("aggregate_type") @db.VarChar(80)
+  aggregateId   String       @map("aggregate_id") @db.Uuid
+  payload       Json         @map("payload") @db.Json
+  status        OutboxStatus @default(pending) @map("status")
+  attemptCount  Int          @default(0) @map("attempt_count")
+  nextAttemptAt DateTime     @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  publishedAt   DateTime?    @map("published_at") @db.Timestamptz(6)
+
+  branch        Branch?        @relation("OutboxEventBranch", fields: [branchId], references: [id])
+  notifications Notification[]
+
+  @@index([status, nextAttemptAt])
+  @@map("outbox_events")
+}
+
+model Notification {
+  id          String    @id @default(uuid()) @db.Uuid
+  eventId     String    @map("event_id") @db.Uuid
+  recipientId String    @map("recipient_id") @db.Uuid
+  title       String    @map("title") @db.VarChar(160)
+  body        String    @map("body") @db.Text
+  readAt      DateTime? @map("read_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  event     OutboxEvent @relation(fields: [eventId], references: [id])
+  recipient User        @relation("NotificationRecipient", fields: [recipientId], references: [id])
+
+  @@unique([eventId, recipientId])
+  @@index([recipientId, readAt])
+  @@map("notifications")
+}
+
+// ============================================
+// Organization Module (existing)
+// ============================================
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  fullName     String   @map("full_name") @db.VarChar(150)
+  phone        String   @unique @db.VarChar(30)
+  passwordHash String   @map("password_hash") @db.Text
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  staff                      Staff?
+  authSessions               AuthSession[]
+  stockMovements             StockMovement[]
+  createdPurchaseOrders      PurchaseOrder[]           @relation("PurchaseOrderCreatedBy")
+  submittedPurchaseOrders    PurchaseOrder[]           @relation("PurchaseOrderSubmittedBy")
+  cancelledPurchaseOrders    PurchaseOrder[]           @relation("PurchaseOrderCancelledBy")
+  issuedSales                Sale[]                    @relation("SaleIssuedBy")
+  pharmacistSales            Sale[]                    @relation("SalePharmacist")
+  customerSales              Sale[]                    @relation("SaleCustomer")
+  customerOrders             CustomerOrder[]           @relation("CustomerOrderCustomer")
+  reviewedOrders             CustomerOrder[]           @relation("CustomerOrderReviewedBy")
+  uploadedPrescriptions      Prescription[]            @relation("PrescriptionUploadedBy")
+  prescriptionCustomer       Prescription[]            @relation("PrescriptionCustomer")
+  reviewedPrescriptions      Prescription[]            @relation("PrescriptionReviewedBy")
+  uploadedOcrJobs            OcrJob[]                  @relation("OcrJobUploadedBy")
+  reviewedOcrJobs            OcrJob[]                  @relation("OcrJobReviewedBy")
+  collectedPayments          SalePayment[]             @relation("SalePaymentCollectedBy")
+  acceptedReturns            SaleReturn[]              @relation("SaleReturnAcceptedBy")
+  knowledgeDocuments         KnowledgeDocument[]       @relation("KnowledgeDocumentUploadedBy")
+  approvedKnowledgeDocuments KnowledgeDocument[]       @relation("KnowledgeDocumentApprovedBy")
+  replenishmentSuggestions   ReplenishmentSuggestion[] @relation("ReplenishmentSuggestionReviewedBy")
+  auditEvents                AuditEvent[]              @relation("AuditEventActor")
+  idempotencyKeys            IdempotencyKey[]          @relation("IdempotencyKeyActor")
+  notifications              Notification[]            @relation("NotificationRecipient")
+  goodsReceipts              GoodsReceipt[]            @relation("GoodsReceiptPostedBy")
+  transferRequestedBy        Transfer[]                @relation("TransferRequestedBy")
+  transferDispatchedBy       Transfer[]                @relation("TransferDispatchedBy")
+  transferReceivedBy         Transfer[]                @relation("TransferReceivedBy")
+  customerAddresses          CustomerAddress[]         @relation("CustomerAddressCustomer")
+  deliveryDrivers            Delivery[]                @relation("DeliveryDriver")
+  deliveryAttemptDrivers     DeliveryAttempt[]         @relation("DeliveryAttemptDriver")
+  orderStatusActors          OrderStatusHistory[]      @relation("OrderStatusHistoryActor")
+  aiQueryLogs                AiQueryLog[]              @relation("AiQueryLogUser")
+
+  @@map("users")
+}
+
+model Branch {
+  id      String  @id @default(uuid()) @db.Uuid
+  code    String  @unique @db.VarChar(20)
+  name    String  @db.VarChar(100)
+  address String  @db.Text
+  active  Boolean @default(true)
+
+  staffRoles               StaffRole[]
+  warehouses               Warehouse[]
+  stockPolicies            StockPolicy[]
+  stockoutEvents           StockoutEvent[]
+  purchaseOrders           PurchaseOrder[]           @relation("PurchaseOrderBranch")
+  sales                    Sale[]                    @relation("SaleBranch")
+  customerOrders           CustomerOrder[]           @relation("CustomerOrderBranch")
+  prescriptions            Prescription[]            @relation("PrescriptionBranch")
+  knowledgeDocs            KnowledgeDocument[]       @relation("KnowledgeDocumentBranch")
+  ocrJobs                  OcrJob[]                  @relation("OcrJobBranch")
+  replenishmentSuggestions ReplenishmentSuggestion[] @relation("ReplenishmentSuggestionBranch")
+  auditEvents              AuditEvent[]              @relation("AuditEventBranch")
+  outboxEvents             OutboxEvent[]             @relation("OutboxEventBranch")
+  aiQueryLogs              AiQueryLog[]              @relation("AiQueryLogBranch")
+  sourceTransfers          Transfer[]                @relation("TransferSource")
+  destinationTransfers     Transfer[]                @relation("TransferDestination")
+
+  @@map("branches")
+}
+
+model Staff {
+  id           String      @id @default(uuid()) @db.Uuid
+  userId       String      @unique @map("user_id") @db.Uuid
+  employeeCode String      @unique @map("employee_code") @db.VarChar(50)
+  status       StaffStatus @default(active)
+  hiredAt      DateTime    @map("hired_at") @db.Date
+  terminatedAt DateTime?   @map("terminated_at") @db.Date
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user       User        @relation(fields: [userId], references: [id])
+  staffRoles StaffRole[]
+
+  @@map("staff")
+}
+
+model StaffRole {
+  id       String        @id @default(uuid()) @db.Uuid
+  staffId  String        @map("staff_id") @db.Uuid
+  branchId String?       @map("branch_id") @db.Uuid
+  role     StaffRoleEnum
+
+  staff  Staff   @relation(fields: [staffId], references: [id])
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@unique([staffId, branchId, role])
+  @@map("staff_roles")
+}
+
+model Warehouse {
+  id       String  @id @default(uuid()) @db.Uuid
+  branchId String  @map("branch_id") @db.Uuid
+  code     String  @db.VarChar(30)
+  name     String  @db.VarChar(100)
+  active   Boolean @default(true)
+
+  branch           Branch            @relation(fields: [branchId], references: [id])
+  storageLocations StorageLocation[]
+
+  @@unique([branchId, code])
+  @@map("warehouses")
+}
+
+model StorageLocation {
+  id          String       @id @default(uuid()) @db.Uuid
+  warehouseId String       @map("warehouse_id") @db.Uuid
+  parentId    String?      @map("parent_id") @db.Uuid
+  code        String       @db.VarChar(40)
+  name        String       @db.VarChar(100)
+  kind        LocationKind
+  active      Boolean      @default(true)
+
+  warehouse         Warehouse          @relation(fields: [warehouseId], references: [id])
+  parent            StorageLocation?   @relation("LocationHierarchy", fields: [parentId], references: [id])
+  children          StorageLocation[]  @relation("LocationHierarchy")
+  inventoryBalances InventoryBalance[]
+
+  @@unique([warehouseId, code])
+  @@index([parentId])
+  @@map("storage_locations")
+}
+
+model AuthSession {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash") @db.Text
+  familyId    String    @map("family_id") @db.Text
+  rotatedToId String?   @unique @map("rotated_to_id") @db.Uuid
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
+  familyExpiresAt DateTime @map("family_expires_at") @db.Timestamptz(6)
+  usedAt      DateTime? @map("used_at") @db.Timestamptz(6)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user        User         @relation(fields: [userId], references: [id])
+  rotatedTo   AuthSession? @relation("SessionRotation", fields: [rotatedToId], references: [id])
+  rotatedFrom AuthSession? @relation("SessionRotation")
+
+  @@index([userId, revokedAt])
+  @@index([familyId])
+  @@map("auth_sessions")
+}
+
+model Medicine {
+  id                   String  @id @default(uuid()) @db.Uuid
+  sku                  String  @unique @db.VarChar(50)
+  barcode              String? @unique @db.VarChar(80)
+  brandName            String  @map("brand_name") @db.VarChar(150)
+  genericName          String? @map("generic_name") @db.VarChar(150)
+  strength             String? @db.VarChar(80)
+  dosageForm           String? @map("dosage_form") @db.VarChar(80)
+  manufacturer         String? @db.VarChar(150)
+  packDescription      String? @map("pack_description") @db.VarChar(100)
+  salePrice            Decimal @map("sale_price") @db.Decimal(12, 2)
+  prescriptionRequired Boolean @default(false) @map("prescription_required")
+  onlineEligible       Boolean @default(false) @map("online_eligible")
+  active               Boolean @default(true)
+
+  batches                  MedicineBatch[]
+  stockPolicies            StockPolicy[]
+  stockoutEvents           StockoutEvent[]
+  purchaseOrderItems       PurchaseOrderItem[]
+  customerOrderItems       CustomerOrderItem[]
+  replenishmentSuggestions ReplenishmentSuggestion[]
+  vendorMedicines          VendorMedicine[]          @relation("VendorMedicineMedicine")
+
+  @@index([brandName])
+  @@index([genericName])
+  @@map("medicines")
+}
+
+model MedicineBatch {
+  id         String   @id @default(uuid()) @db.Uuid
+  medicineId String   @map("medicine_id") @db.Uuid
+  lotNumber  String   @map("lot_number") @db.VarChar(80)
+  expiryDate DateTime @map("expiry_date") @db.Date
+
+  medicine Medicine           @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  balances InventoryBalance[]
+
+  @@unique([medicineId, lotNumber, expiryDate])
+  @@index([medicineId, expiryDate])
+  @@map("medicine_batches")
+}
+
+model InventoryBalance {
+  id          String   @id @default(uuid()) @db.Uuid
+  batchId     String   @map("batch_id") @db.Uuid
+  locationId  String   @map("location_id") @db.Uuid
+  onHand      Int      @default(0) @map("on_hand")
+  reserved    Int      @default(0)
+  quarantined Int      @default(0)
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  batch                    MedicineBatch        @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  location                 StorageLocation      @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  movements                StockMovement[]
+  goodsReceiptItems        GoodsReceiptItem[]
+  transferSourceItems      TransferItem[]       @relation("TransferItemSource")
+  transferDestinationItems TransferItem[]       @relation("TransferItemDestination")
+  stockReservations        StockReservation[]
+  saleItems                SaleItem[]
+  expiryRiskSnapshots      ExpiryRiskSnapshot[]
+
+  @@unique([batchId, locationId])
+  @@index([locationId])
+  @@map("inventory_balances")
+}
+
+model StockPolicy {
+  branchId       String @map("branch_id") @db.Uuid
+  medicineId     String @map("medicine_id") @db.Uuid
+  reorderPoint   Int    @default(0) @map("reorder_point")
+  safetyStock    Int    @default(0) @map("safety_stock")
+  leadTimeDays   Int    @default(7) @map("lead_time_days")
+  nearExpiryDays Int    @default(90) @map("near_expiry_days")
+
+  branch   Branch   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  medicine Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+
+  @@id([branchId, medicineId])
+  @@map("stock_policies")
+}
+
+model StockMovement {
+  id               String       @id @default(uuid()) @db.Uuid
+  balanceId        String       @map("balance_id") @db.Uuid
+  movementType     MovementType @map("movement_type")
+  onHandDelta      Int          @default(0) @map("on_hand_delta")
+  reservedDelta    Int          @default(0) @map("reserved_delta")
+  quarantinedDelta Int          @default(0) @map("quarantined_delta")
+  receiptItemId    String?      @map("receipt_item_id") @db.Uuid
+  transferItemId   String?      @map("transfer_item_id") @db.Uuid
+  reservationId    String?      @map("reservation_id") @db.Uuid
+  saleItemId       String?      @map("sale_item_id") @db.Uuid
+  returnItemId     String?      @map("return_item_id") @db.Uuid
+  operationKey     String       @unique @map("operation_key") @db.VarChar(150)
+  reason           String?      @db.Text
+  actorId          String       @map("actor_id") @db.Uuid
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  balance      InventoryBalance  @relation(fields: [balanceId], references: [id], onDelete: Restrict)
+  actor        User              @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  receiptItem  GoodsReceiptItem? @relation(fields: [receiptItemId], references: [id])
+  transferItem TransferItem?     @relation(fields: [transferItemId], references: [id])
+  reservation  StockReservation? @relation(fields: [reservationId], references: [id])
+  saleItem     SaleItem?         @relation(fields: [saleItemId], references: [id])
+  returnItem   SaleReturnItem?   @relation("StockMovementReturnItem", fields: [returnItemId], references: [id])
+
+  @@index([balanceId, createdAt])
+  @@map("stock_movements")
+}
+
+model StockoutEvent {
+  id                String         @id @default(uuid()) @db.Uuid
+  branchId          String         @map("branch_id") @db.Uuid
+  medicineId        String         @map("medicine_id") @db.Uuid
+  source            StockoutSource
+  requestedQuantity Int?           @map("requested_quantity")
+  availableQuantity Int            @map("available_quantity")
+  operationKey      String         @unique @map("operation_key") @db.VarChar(150)
+  observedAt        DateTime       @default(now()) @map("observed_at") @db.Timestamptz(6)
+
+  branch   Branch   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  medicine Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, medicineId, observedAt])
+  @@map("stockout_events")
+}

@@ -1,0 +1,909 @@
+Project pharmacy {
+  database_type: 'PostgreSQL'
+  Note: 'Single pharmacy chain. NestJS + PostgreSQL backend ERD, aligned with BE-01 to BE-80. Read the migration notes at the bottom before implementation.'
+}
+
+// Controlled lifecycle and role values
+Enum staff_status {
+  active
+  on_leave
+  suspended
+  terminated
+}
+
+Enum staff_role {
+  admin
+  branch_manager
+  pharmacist
+  cashier
+  warehouse_keeper
+  purchasing_officer
+  delivery_driver
+}
+
+Enum location_kind {
+  section
+  shelf
+  bin
+}
+
+Enum purchase_order_status {
+  draft
+  submitted
+  partially_received
+  received
+  cancelled
+}
+
+Enum receipt_status {
+  draft
+  posted
+  cancelled
+}
+
+Enum transfer_status {
+  draft
+  in_transit
+  received
+  cancelled
+}
+
+Enum order_status {
+  pending_review
+  approved
+  packed
+  dispatched
+  delivered
+  failed
+  rejected
+  cancelled
+}
+
+Enum reservation_status {
+  active
+  consumed
+  released
+}
+
+Enum delivery_status {
+  pending
+  assigned
+  in_transit
+  delivered
+  failed
+  cancelled
+  returned
+}
+
+Enum delivery_attempt_status {
+  in_progress
+  delivered
+  failed
+}
+
+Enum sale_status {
+  posted
+  partially_refunded
+  refunded
+}
+
+Enum payment_method {
+  cash
+  demo_card
+  cod
+}
+
+Enum movement_type {
+  receipt
+  sale
+  reserve
+  release
+  dispatch
+  receive
+  return
+  adjust
+  quarantine
+  release_quarantine
+  disposal
+  relocate_out
+  relocate_in
+}
+
+Enum document_status {
+  draft
+  approved
+  archived
+}
+
+Enum ocr_status {
+  pending
+  processing
+  review_required
+  completed
+  failed
+}
+
+Enum suggestion_status {
+  pending
+  approved
+  rejected
+}
+
+Enum risk_level {
+  low
+  medium
+  high
+  critical
+}
+
+Enum prescription_status {
+  pending
+  approved
+  rejected
+}
+
+Enum outbox_status {
+  pending
+  processing
+  published
+  failed
+}
+
+Enum ai_feature {
+  rag
+  analytics
+}
+
+Enum stockout_source {
+  checkout
+  availability
+  snapshot
+}
+
+// Identity and organizational structure
+Table users {
+  id uuid [pk]
+  full_name varchar(150) [not null]
+  phone varchar(30) [not null, unique]
+  password_hash text [not null]
+  active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table branches {
+  id uuid [pk]
+  code varchar(20) [not null, unique]
+  name varchar(100) [not null]
+  address text [not null]
+  active boolean [not null, default: true]
+}
+
+Table staff_roles {
+  id uuid [pk]
+  staff_id uuid [not null, ref: > staff.id]
+  branch_id uuid [ref: > branches.id, note: 'Null only for chain-wide admin; enforce in migration']
+  role staff_role [not null]
+  indexes {
+    (staff_id, branch_id, role) [unique]
+  }
+  Note: 'Only admin may have null branch_id; create partial unique index for global assignments.'
+  checks {
+    `branch_id IS NOT NULL OR role = 'admin'`
+  }
+}
+
+Table warehouses {
+  id uuid [pk]
+  branch_id uuid [not null, ref: > branches.id]
+  code varchar(30) [not null]
+  name varchar(100) [not null]
+  active boolean [not null, default: true]
+  indexes {
+    (branch_id, code) [unique]
+  }
+}
+
+Table storage_locations {
+  id uuid [pk]
+  warehouse_id uuid [not null, ref: > warehouses.id]
+  parent_id uuid [ref: > storage_locations.id]
+  code varchar(40) [not null]
+  name varchar(100) [not null]
+  kind location_kind [not null]
+  active boolean [not null, default: true]
+  indexes {
+    (warehouse_id, code) [unique]
+    (parent_id)
+  }
+  Note: 'Parent must belong to same warehouse; enforce hierarchy, no cycles.'
+}
+
+// Catalog, batches and inventory
+Table medicines {
+  id uuid [pk]
+  sku varchar(50) [not null, unique]
+  barcode varchar(80) [unique]
+  brand_name varchar(150) [not null]
+  generic_name varchar(150)
+  strength varchar(80)
+  dosage_form varchar(80)
+  manufacturer varchar(150)
+  pack_description varchar(100)
+  sale_price numeric(12,2) [not null]
+  prescription_required boolean [not null, default: false]
+  online_eligible boolean [not null, default: false]
+  active boolean [not null, default: true]
+  indexes {
+    brand_name
+    generic_name
+  }
+}
+
+Table medicine_batches {
+  id uuid [pk]
+  medicine_id uuid [not null, ref: > medicines.id]
+  lot_number varchar(80) [not null]
+  expiry_date date [not null]
+  indexes {
+    (medicine_id, lot_number, expiry_date) [unique]
+    (medicine_id, expiry_date)
+  }
+}
+
+Table inventory_balances {
+  id uuid [pk]
+  batch_id uuid [not null, ref: > medicine_batches.id]
+  location_id uuid [not null, ref: > storage_locations.id]
+  on_hand integer [not null, default: 0]
+  reserved integer [not null, default: 0]
+  quarantined integer [not null, default: 0]
+  updated_at timestamptz [not null, default: `now()`]
+  indexes {
+    (batch_id, location_id) [unique]
+    location_id
+  }
+  Note: 'Counts are packs. on_hand >= reserved + quarantined; all nonnegative. Expired batches not saleable.'
+  checks {
+    `on_hand >= 0 AND reserved >= 0 AND quarantined >= 0 AND on_hand >= reserved + quarantined`
+  }
+}
+
+Table stock_policies {
+  branch_id uuid [not null, ref: > branches.id]
+  medicine_id uuid [not null, ref: > medicines.id]
+  reorder_point integer [not null, default: 0]
+  safety_stock integer [not null, default: 0]
+  lead_time_days integer [not null, default: 7]
+  near_expiry_days integer [not null, default: 90]
+  indexes {
+    (branch_id, medicine_id) [pk]
+  }
+  checks {
+    `reorder_point >= 0 AND safety_stock >= 0 AND lead_time_days >= 0 AND near_expiry_days >= 0`
+  }
+}
+
+// Procurement
+Table vendors {
+  id uuid [pk]
+  name varchar(150) [not null]
+  phone varchar(30)
+  email varchar(150)
+  active boolean [not null, default: true]
+  code varchar(40) [not null, unique]
+  default_lead_time_days integer [not null, default: 7]
+}
+
+Table purchase_orders {
+  id uuid [pk]
+  po_number varchar(50) [not null, unique]
+  vendor_id uuid [not null, ref: > vendors.id]
+  branch_id uuid [not null, ref: > branches.id]
+  status purchase_order_status [not null, default: 'draft']
+  created_by uuid [not null, ref: > users.id]
+  expected_at date
+  created_at timestamptz [not null, default: `now()`]
+  submitted_by uuid [ref: > users.id]
+  submitted_at timestamptz
+  cancelled_by uuid [ref: > users.id]
+  cancelled_at timestamptz
+  cancellation_reason text
+}
+
+Table purchase_order_items {
+  id uuid [pk]
+  purchase_order_id uuid [not null, ref: > purchase_orders.id]
+  medicine_id uuid [not null, ref: > medicines.id]
+  ordered_quantity integer [not null]
+  unit_cost numeric(12,2) [not null]
+  indexes {
+    (purchase_order_id, medicine_id) [unique]
+  }
+  checks {
+    `ordered_quantity > 0 AND unit_cost >= 0`
+  }
+}
+
+Table goods_receipts {
+  id uuid [pk]
+  purchase_order_id uuid [not null, ref: > purchase_orders.id]
+  receipt_number varchar(50) [not null, unique]
+  vendor_invoice_number varchar(100)
+  status receipt_status [not null, default: 'draft']
+  posted_by uuid [ref: > users.id]
+  posted_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table goods_receipt_items {
+  id uuid [pk]
+  receipt_id uuid [not null, ref: > goods_receipts.id]
+  po_item_id uuid [not null, ref: > purchase_order_items.id]
+  balance_id uuid [not null, ref: > inventory_balances.id]
+  quantity integer [not null]
+  unit_cost numeric(12,2) [not null]
+  checks {
+    `quantity > 0 AND unit_cost >= 0`
+  }
+}
+
+Table transfers {
+  id uuid [pk]
+  transfer_number varchar(50) [not null, unique]
+  source_branch_id uuid [not null, ref: > branches.id]
+  destination_branch_id uuid [not null, ref: > branches.id]
+  status transfer_status [not null, default: 'draft']
+  requested_by uuid [not null, ref: > users.id]
+  dispatched_by uuid [ref: > users.id]
+  received_by uuid [ref: > users.id]
+  dispatched_at timestamptz
+  received_at timestamptz
+  checks {
+    `source_branch_id <> destination_branch_id`
+  }
+}
+
+Table transfer_items {
+  id uuid [pk]
+  transfer_id uuid [not null, ref: > transfers.id]
+  source_balance_id uuid [not null, ref: > inventory_balances.id]
+  destination_balance_id uuid [not null, ref: > inventory_balances.id]
+  quantity integer [not null]
+  Note: 'Same batch in source and destination. MVP receives whole shipment; mismatch requires review.'
+  checks {
+    `quantity > 0 AND source_balance_id <> destination_balance_id`
+  }
+}
+
+// Mobile customer orders
+Table customer_addresses {
+  id uuid [pk]
+  customer_id uuid [not null, ref: > users.id]
+  address_text text [not null]
+  label varchar(50)
+}
+
+Table customer_orders {
+  id uuid [pk]
+  order_number varchar(50) [not null, unique]
+  customer_id uuid [not null, ref: > users.id]
+  branch_id uuid [not null, ref: > branches.id]
+  address_snapshot text [not null]
+  phone_snapshot varchar(30) [not null]
+  status order_status [not null, default: 'pending_review']
+  delivery_fee numeric(12,2) [not null, default: 0]
+  reviewed_by uuid [ref: > users.id]
+  reviewed_at timestamptz
+  review_note text
+  created_at timestamptz [not null, default: `now()`]
+  subtotal numeric(12,2) [not null]
+  total numeric(12,2) [not null]
+  cancellation_reason text
+  updated_at timestamptz [not null, default: `now()`]
+  indexes {
+    (branch_id, status)
+    (customer_id, created_at)
+  }
+}
+
+Table customer_order_items {
+  id uuid [pk]
+  order_id uuid [not null, ref: > customer_orders.id]
+  medicine_id uuid [not null, ref: > medicines.id]
+  quantity integer [not null]
+  unit_price numeric(12,2) [not null]
+  indexes {
+    (order_id, medicine_id) [unique]
+  }
+  checks {
+    `quantity > 0 AND unit_price >= 0`
+  }
+}
+
+Table prescriptions {
+  id uuid [pk]
+  order_id uuid [ref: > customer_orders.id]
+  sale_id uuid [ref: > sales.id]
+  branch_id uuid [not null, ref: > branches.id]
+  uploaded_by uuid [not null, ref: > users.id]
+  customer_id uuid [ref: > users.id]
+  private_object_key text [not null, unique]
+  status prescription_status [not null, default: 'pending']
+  reviewed_by uuid [ref: > users.id]
+  reviewed_at timestamptz
+  review_note text
+  uploaded_at timestamptz [not null, default: `now()`]
+  expires_at timestamptz [note: 'Staged upload retention deadline; clear on attachment']
+  indexes {
+    (uploaded_by, uploaded_at)
+    order_id
+    sale_id
+  }
+  Note: 'Both links null for staged upload. Otherwise link exactly one order or counter sale, with matching branch and authorized owner; pharmacist approval required before dispensing.' 
+  checks {
+    `order_id IS NULL OR sale_id IS NULL`
+  }
+}
+
+Table stock_reservations {
+  id uuid [pk]
+  order_item_id uuid [not null, ref: > customer_order_items.id]
+  balance_id uuid [not null, ref: > inventory_balances.id]
+  quantity integer [not null]
+  status reservation_status [not null, default: 'active']
+  expires_at timestamptz [not null]
+  indexes {
+    (order_item_id, balance_id)
+    (status, expires_at)
+  }
+  Note: 'Use a partial unique index on order_item_id and balance_id where status is active; retain released allocations.'
+  checks {
+    `quantity > 0`
+  }
+}
+
+Table deliveries {
+  id uuid [pk]
+  order_id uuid [not null, unique, ref: > customer_orders.id]
+  driver_id uuid [ref: > users.id]
+  status delivery_status [not null, default: 'pending']
+  assigned_at timestamptz
+  delivered_at timestamptz
+  proof_object_key text
+  notes text
+  dispatched_at timestamptz
+  failure_reason text
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+// POS and financial records
+Table sales {
+  id uuid [pk]
+  invoice_number varchar(50) [not null, unique]
+  branch_id uuid [not null, ref: > branches.id]
+  order_id uuid [unique, ref: > customer_orders.id, note: 'Null for counter sale']
+  customer_id uuid [ref: > users.id]
+  issued_by uuid [not null, ref: > users.id]
+  pharmacist_id uuid [ref: > users.id]
+  status sale_status [not null, default: 'posted']
+  subtotal numeric(12,2) [not null]
+  discount numeric(12,2) [not null, default: 0]
+  delivery_fee numeric(12,2) [not null, default: 0]
+  total numeric(12,2) [not null]
+  issued_at timestamptz [not null, default: `now()`]
+  indexes {
+    (branch_id, issued_at)
+  }
+}
+
+Table sale_items {
+  id uuid [pk]
+  sale_id uuid [not null, ref: > sales.id]
+  balance_id uuid [not null, ref: > inventory_balances.id]
+  quantity integer [not null]
+  product_name_snapshot varchar(200) [not null]
+  unit_price numeric(12,2) [not null]
+  unit_cost_snapshot numeric(12,2)
+  checks {
+    `quantity > 0 AND unit_price >= 0`
+  }
+}
+
+Table sale_payments {
+  id uuid [pk]
+  sale_id uuid [not null, ref: > sales.id]
+  method payment_method [not null]
+  amount numeric(12,2) [not null]
+  collected_by uuid [not null, ref: > users.id]
+  collected_at timestamptz [not null, default: `now()`]
+  reversal_of_id uuid [ref: > sale_payments.id]
+  return_id uuid [ref: > sale_returns.id]
+  operation_key varchar(150) [not null, unique]
+  Note: 'Positive amount; reversal_of_id identifies a refund. Multiple partial reversals allowed within original paid amount.'
+  checks {
+    `amount > 0`
+  }
+}
+
+Table sale_returns {
+  id uuid [pk]
+  sale_id uuid [not null, ref: > sales.id]
+  accepted_by uuid [not null, ref: > users.id]
+  reason text [not null]
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table sale_return_items {
+  id uuid [pk]
+  return_id uuid [not null, ref: > sale_returns.id]
+  sale_item_id uuid [not null, ref: > sale_items.id]
+  quantity integer [not null]
+  refund_amount numeric(12,2) [not null, default: 0]
+  checks {
+    `quantity > 0 AND refund_amount >= 0`
+  }
+}
+
+// Immutable inventory journal, written with balance updates in one transaction
+Table stock_movements {
+  id uuid [pk]
+  balance_id uuid [not null, ref: > inventory_balances.id]
+  movement_type movement_type [not null]
+  on_hand_delta integer [not null, default: 0]
+  reserved_delta integer [not null, default: 0]
+  quarantined_delta integer [not null, default: 0]
+  receipt_item_id uuid [ref: > goods_receipt_items.id]
+  transfer_item_id uuid [ref: > transfer_items.id]
+  reservation_id uuid [ref: > stock_reservations.id]
+  sale_item_id uuid [ref: > sale_items.id]
+  return_item_id uuid [ref: > sale_return_items.id]
+  operation_key varchar(150) [not null, unique]
+  reason text
+  actor_id uuid [not null, ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+  indexes {
+    (balance_id, created_at)
+  }
+}
+
+// AI engineering: separate from the transactional source of truth
+Table knowledge_documents {
+  id uuid [pk]
+  title varchar(200) [not null]
+  version integer [not null]
+  branch_id uuid [ref: > branches.id]
+  object_key text [not null]
+  status document_status [not null, default: 'draft']
+  approved_by uuid [ref: > users.id]
+  approved_at timestamptz
+  document_key uuid [not null, note: 'Stable identity across versions']
+  uploaded_by uuid [not null, ref: > users.id]
+  effective_at timestamptz
+  archived_at timestamptz
+  indexes {
+    (document_key, version) [unique]
+  }
+}
+
+Table knowledge_chunks {
+  id uuid [pk]
+  document_id uuid [not null, ref: > knowledge_documents.id]
+  chunk_index integer [not null]
+  content text [not null]
+  embedding_key text [note: 'Pointer to vector index or replace with pgvector column in migration']
+  indexes {
+    (document_id, chunk_index) [unique]
+  }
+}
+
+Table ocr_jobs {
+  id uuid [pk]
+  branch_id uuid [not null, ref: > branches.id]
+  uploaded_by uuid [not null, ref: > users.id]
+  object_key text [not null]
+  file_hash varchar(128) [not null]
+  status ocr_status [not null, default: 'pending']
+  extraction jsonb [note: 'Field values and confidence; never authoritative stock']
+  corrected_payload jsonb
+  receipt_id uuid [unique, ref: > goods_receipts.id]
+  reviewed_by uuid [ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+  reviewed_at timestamptz
+  attempt_count integer [not null, default: 0]
+  last_error text
+  completed_at timestamptz
+  indexes {
+    (branch_id, file_hash) [unique]
+  }
+}
+
+Table replenishment_suggestions {
+  id uuid [pk]
+  branch_id uuid [not null, ref: > branches.id]
+  medicine_id uuid [not null, ref: > medicines.id]
+  generated_at timestamptz [not null, default: `now()`]
+  model_version varchar(80) [not null]
+  input_snapshot jsonb [not null]
+  suggested_quantity integer [not null]
+  status suggestion_status [not null, default: 'pending']
+  reviewed_by uuid [ref: > users.id]
+  resulting_po_item_id uuid [ref: > purchase_order_items.id]
+  vendor_id uuid [ref: > vendors.id]
+  estimated_cost numeric(12,2)
+  data_quality varchar(50)
+  approved_quantity integer
+  reviewed_at timestamptz
+  review_note text
+  indexes {
+    (branch_id, medicine_id, generated_at)
+  }
+}
+
+Table expiry_risk_snapshots {
+  id uuid [pk]
+  balance_id uuid [not null, ref: > inventory_balances.id]
+  calculated_at timestamptz [not null, default: `now()`]
+  expected_demand numeric(12,2) [not null]
+  at_risk_quantity integer [not null]
+  risk_level risk_level [not null]
+  input_snapshot jsonb [not null]
+  model_version varchar(80) [not null]
+  days_to_expiry integer [not null]
+  eligible_quantity integer [not null]
+  indexes {
+    (balance_id, calculated_at)
+  }
+}
+
+Table ai_query_logs {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  branch_id uuid [ref: > branches.id]
+  feature ai_feature [not null]
+  source_refs jsonb
+  model_version varchar(80)
+  duration_ms integer
+  outcome varchar(30) [not null]
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table audit_events {
+  id uuid [pk]
+  actor_id uuid [not null, ref: > users.id]
+  branch_id uuid [ref: > branches.id]
+  action varchar(80) [not null]
+  entity_type varchar(80) [not null]
+  entity_id uuid [not null]
+  request_id varchar(100)
+  details jsonb
+  created_at timestamptz [not null, default: `now()`]
+}
+
+// BE-06/07/08/10: employment and session lifecycle
+Table staff {
+  id uuid [pk]
+  user_id uuid [not null, unique, ref: - users.id]
+  employee_code varchar(50) [not null, unique]
+  status staff_status [not null, default: 'active']
+  hired_at date [not null]
+  terminated_at date
+  created_at timestamptz [not null, default: `now()`]
+  checks {
+    `terminated_at IS NULL OR terminated_at >= hired_at`
+  }
+}
+
+Table auth_sessions {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  token_hash text [not null, unique]
+  family_id uuid [not null]
+  rotated_to_id uuid [unique, ref: > auth_sessions.id]
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  indexes {
+    (user_id, revoked_at)
+    family_id
+  }
+  Note: 'Store refresh token hashes only; revoke token family on replay.'
+}
+
+// BE-05: command-level retries, distinct from stock journal operation keys
+Table idempotency_keys {
+  id uuid [pk]
+  actor_id uuid [not null, ref: > users.id]
+  operation varchar(100) [not null]
+  key varchar(150) [not null]
+  request_hash varchar(128) [not null]
+  response_status integer
+  response_body jsonb [note: 'Sanitized result; never persist credentials']
+  created_at timestamptz [not null, default: `now()`]
+  expires_at timestamptz
+  indexes {
+    (actor_id, operation, key) [unique]
+  }
+}
+
+// BE-27/62: per-supplier SKU configuration
+Table vendor_medicines {
+  vendor_id uuid [not null, ref: > vendors.id]
+  medicine_id uuid [not null, ref: > medicines.id]
+  vendor_sku varchar(80)
+  lead_time_days integer
+  min_order_quantity integer [not null, default: 1]
+  order_multiple integer [not null, default: 1]
+  quoted_unit_cost numeric(12,2)
+  indexes {
+    (vendor_id, medicine_id) [pk]
+  }
+  checks {
+    `min_order_quantity > 0 AND order_multiple > 0`
+  }
+}
+
+// BE-43/53: timeline independent of current order status
+Table order_status_history {
+  id uuid [pk]
+  order_id uuid [not null, ref: > customer_orders.id]
+  previous_status order_status
+  new_status order_status [not null]
+  actor_id uuid [ref: > users.id, note: 'Null for system job']
+  reason text
+  created_at timestamptz [not null, default: `now()`]
+  indexes {
+    (order_id, created_at)
+  }
+}
+
+// BE-49/51/52: retries and failed-delivery evidence
+Table delivery_attempts {
+  id uuid [pk]
+  delivery_id uuid [not null, ref: > deliveries.id]
+  driver_id uuid [not null, ref: > users.id]
+  attempt_number integer [not null]
+  status delivery_attempt_status [not null, default: 'in_progress']
+  started_at timestamptz [not null]
+  finished_at timestamptz
+  failure_reason text
+  proof_object_key text
+  indexes {
+    (delivery_id, attempt_number) [unique]
+  }
+}
+
+// BE-57: durable outbox and recipient-scoped read status
+Table outbox_events {
+  id uuid [pk]
+  branch_id uuid [ref: > branches.id]
+  event_type varchar(80) [not null]
+  aggregate_type varchar(80) [not null]
+  aggregate_id uuid [not null]
+  payload jsonb [not null]
+  status outbox_status [not null, default: 'pending']
+  attempt_count integer [not null, default: 0]
+  next_attempt_at timestamptz [not null, default: `now()`]
+  created_at timestamptz [not null, default: `now()`]
+  published_at timestamptz
+  indexes {
+    (status, next_attempt_at)
+  }
+}
+
+Table notifications {
+  id uuid [pk]
+  event_id uuid [not null, ref: > outbox_events.id]
+  recipient_id uuid [not null, ref: > users.id]
+  title varchar(160) [not null]
+  body text [not null]
+  read_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  indexes {
+    (event_id, recipient_id) [unique]
+    (recipient_id, read_at)
+  }
+}
+
+// BE-65: observed stockouts, not assumed lost sales
+Table stockout_events {
+  id uuid [pk]
+  branch_id uuid [not null, ref: > branches.id]
+  medicine_id uuid [not null, ref: > medicines.id]
+  source stockout_source [not null]
+  requested_quantity integer
+  available_quantity integer [not null]
+  operation_key varchar(150) [not null, unique]
+  observed_at timestamptz [not null, default: `now()`]
+  indexes {
+    (branch_id, medicine_id, observed_at)
+  }
+}
+
+TableGroup organization {
+  users
+  staff
+  auth_sessions
+  branches
+  staff_roles
+  warehouses
+  storage_locations
+}
+TableGroup inventory {
+  medicines
+  medicine_batches
+  inventory_balances
+  stock_policies
+  stock_movements
+  stockout_events
+}
+TableGroup procurement {
+  vendors
+  vendor_medicines
+  purchase_orders
+  purchase_order_items
+  goods_receipts
+  goods_receipt_items
+  transfers
+  transfer_items
+}
+TableGroup mobile_orders {
+  customer_addresses
+  customer_orders
+  customer_order_items
+  prescriptions
+  stock_reservations
+  deliveries
+  delivery_attempts
+  order_status_history
+}
+TableGroup point_of_sale {
+  sales
+  sale_items
+  sale_payments
+  sale_returns
+  sale_return_items
+}
+TableGroup ai_engineering {
+  knowledge_documents
+  knowledge_chunks
+  ocr_jobs
+  replenishment_suggestions
+  expiry_risk_snapshots
+  ai_query_logs
+}
+
+TableGroup shared_services {
+  idempotency_keys
+  audit_events
+  outbox_events
+  notifications
+}
+
+// POSTGRESQL MIGRATION / NESTJS SERVICE RULES (not all expressible in DBML)
+// 1. UUIDs generated by application or DB; numeric money in EGP, quantities in packs.
+// 2. CHECK nonnegative inventory counts and on_hand >= reserved + quarantined.
+//    CHECK positive line quantities, nonnegative prices, valid date ranges and different transfer branches.
+// 3. staff_roles: CHECK branch_id IS NOT NULL OR role = 'admin'; partial unique
+//    index (staff_id, role) WHERE branch_id IS NULL. Require active account and active employment for staff operations.
+// 4. Partial unique (order_item_id, balance_id) WHERE status = 'active' on stock_reservations.
+// 5. Enforce same-warehouse acyclic location hierarchy; balances only at active leaf locations.
+//    Cross-table checks: batch/medicine, source/destination branch, PO item/receipt and order item/balance must match.
+// 6. FEFO: allocate only eligible, nonexpired, unreserved and nonquarantined packs; lock rows consistently.
+//    Update inventory_balances and append stock_movements in one transaction.
+// 7. Receipt posts once, no over-receipt; vendor invoice duplicate detection scoped to vendor.
+//    Transfer dispatch and receipt are separate atomic steps; no stock is sellable in transit.
+// 8. Approval reserves; dispatch consumes reservations and posts exactly one linked sale.
+//    On expiry, cancel affected pre-dispatch order and release active allocations (BE-24).
+//    Failed delivery: retry or verified return to quarantine, never silently restore stock.
+// 9. Validate refund sums and return quantities under locks; original invoices and payments immutable.
+//    Return and refund records may be appended, and sale status is a controlled derived summary.
+// 10. Staged prescriptions: both links null, or exactly one order/counter sale link;
+//     validate ownership, scope, approval and private object storage. Do not allow unrestricted client access.
+// 11. Publish outbox events in same transaction as business change; fanout idempotently.
+// 12. Only approved/current RAG versions are searchable. Use pgvector with agreed dimensions or vector adapter.
+//     AI writes only suggestions/drafts; approval/posting goes through authorized transactional services.
+// 13. Persist idempotency key + sanitized response atomically with command, reject hash mismatch.
+// 14. Keep audit/stock/payment history append-only; restrict deletes and sanitize sensitive fields.
+
+// Diagram layout kept by DB Mastermind (positions, colors, notes, diagrams):
+// dbmastermind-layout: {"positions":{".users":{"x":2172,"y":2804},".branches":{"x":2172,"y":2298},".staff_roles":{"x":1442,"y":2441},".warehouses":{"x":1812,"y":2188},".storage_locations":{"x":1442,"y":1987},".medicines":{"x":1812,"y":1832},".medicine_batches":{"x":1442,"y":1627},".inventory_balances":{"x":1082,"y":1943},".stock_policies":{"x":1458,"y":1764},".vendors":{"x":2172,"y":2074},".purchase_orders":{"x":1812,"y":357},".purchase_order_items":{"x":1442,"y":1223},".goods_receipts":{"x":1442,"y":23},".goods_receipt_items":{"x":722,"y":1719},".transfers":{"x":1812,"y":1234},".transfer_items":{"x":722,"y":2211},".customer_addresses":{"x":1812,"y":199},".customer_orders":{"x":1812,"y":2859},".customer_order_items":{"x":1442,"y":2595},".prescriptions":{"x":1082,"y":2727},".stock_reservations":{"x":722,"y":2573},".deliveries":{"x":1442,"y":3604},".sales":{"x":1442,"y":3248},".sale_items":{"x":722,"y":2991},".sale_payments":{"x":722,"y":3638},".sale_returns":{"x":1082,"y":3736},".sale_return_items":{"x":362,"y":2947},".stock_movements":{"x":12,"y":2397},".knowledge_documents":{"x":1812,"y":3266},".knowledge_chunks":{"x":1442,"y":3068},".ocr_jobs":{"x":1082,"y":713},".replenishment_suggestions":{"x":1082,"y":2167},".expiry_risk_snapshots":{"x":722,"y":1921},".ai_query_logs":{"x":1812,"y":966},".audit_events":{"x":1812,"y":713},".staff":{"x":1812,"y":2364},".auth_sessions":{"x":1812,"y":3585},".idempotency_keys":{"x":1812,"y":2595},".vendor_medicines":{"x":1442,"y":2217},".order_status_history":{"x":1442,"y":2859},".delivery_attempts":{"x":1082,"y":3462},".outbox_events":{"x":1812,"y":1524},".notifications":{"x":1442,"y":1403},".stockout_events":{"x":1442,"y":254}}}

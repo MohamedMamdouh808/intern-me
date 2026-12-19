@@ -1,0 +1,1 @@
+CREATE DATABASE pharmacy_test;
