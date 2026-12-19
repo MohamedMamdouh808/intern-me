@@ -22,6 +22,7 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import { Can } from '@nestjs/authorization';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import type { Request } from 'express';
 import {
@@ -29,6 +30,7 @@ import {
   ApiStandardErrorResponses,
 } from '../../common/decorators/api-standard-responses.decorator.js';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
+import { BranchPolicy } from '../access-control/policies/branch.policy.js';
 import type { AuthUser } from '../auth/auth.service.js';
 import { ActiveStaffGuard } from './active-staff.guard.js';
 import { StaffService } from './staff.service.js';
@@ -47,6 +49,7 @@ type AuthenticatedRequest = Request & { user: AuthUser };
 @ApiTags('Staff')
 @ApiBearerAuth()
 @Controller('staff')
+@Can(BranchPolicy, 'chainAdmin')
 @UseGuards(ThrottlerGuard, ActiveStaffGuard)
 export class StaffController {
   constructor(private readonly staffService: StaffService) {}

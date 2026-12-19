@@ -12,7 +12,9 @@ import {
 } from '@nestjs/common';
 
 import type { Request } from 'express';
+import { Can } from '@nestjs/authorization';
 
+import { BranchPolicy } from '../access-control/policies/branch.policy.js';
 import { BranchesService } from './branches.service.js';
 import type { AuthUser } from '../auth/auth.service.js';
 import { CreateBranchDto } from './dto/create-branch.dto.js';
@@ -30,6 +32,7 @@ export class BranchesController {
 
   // Create branch - Chain Admin only
   @Post()
+  @Can(BranchPolicy, 'chainAdmin')
   async create(
     @Req() request: AuthenticatedRequest,
     @Body() dto: CreateBranchDto,
@@ -41,6 +44,7 @@ export class BranchesController {
 
   // List all branches - Chain Admin only
   @Get()
+  @Can(BranchPolicy, 'chainAdmin')
   async findAll(@Req() request: AuthenticatedRequest) {
     await this.checkChainAdmin(request.user.id);
 
@@ -49,6 +53,7 @@ export class BranchesController {
 
   // Get one branch - Chain Admin or its Branch Manager
   @Get(':id')
+  @Can(BranchPolicy, 'viewAny')
   async findOne(
     @Req() request: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
@@ -60,6 +65,7 @@ export class BranchesController {
 
   // Update branch - Chain Admin only
   @Patch(':id')
+  @Can(BranchPolicy, 'chainAdmin')
   async update(
     @Req() request: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
@@ -72,6 +78,7 @@ export class BranchesController {
 
   // Archive branch - Chain Admin only
   @Delete(':id')
+  @Can(BranchPolicy, 'chainAdmin')
   async archive(
     @Req() request: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
